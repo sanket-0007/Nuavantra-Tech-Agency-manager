@@ -1,0 +1,46 @@
+# Nuavantra Tech — one-command setup & common tasks
+.PHONY: setup install lint test test-rules dev dev-backend dev-frontend build migrate status superadmin
+
+setup: install
+	@echo ""
+	@echo "Next steps:"
+	@echo "  cp backend/.env.example backend/.env"
+	@echo "  cp frontend/.env.example frontend/.env.local"
+	@echo "  make dev"
+
+install:
+	python3 -m venv backend/.venv
+	backend/.venv/bin/pip install -q -r backend/requirements-dev.txt
+	cd frontend && npm install --no-audit --no-fund
+
+lint:
+	cd backend && .venv/bin/ruff check app tests scripts migrations && .venv/bin/mypy app
+	cd frontend && npm run lint && npm run typecheck
+
+test:
+	cd backend && .venv/bin/pytest -q
+	cd frontend && npm run test -- --run
+
+test-rules:
+	cd frontend && npm run test:rules
+
+dev:
+	@make -j2 dev-backend dev-frontend
+
+dev-backend:
+	cd backend && .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+
+dev-frontend:
+	cd frontend && npm run dev
+
+build:
+	cd frontend && npm run build
+
+migrate:
+	cd backend && .venv/bin/python migrations/runner.py $(ARGS)
+
+status:
+	cd backend && .venv/bin/python migrations/runner.py --status
+
+superadmin:
+	cd backend && .venv/bin/python scripts/create_superadmin.py --email $(EMAIL)

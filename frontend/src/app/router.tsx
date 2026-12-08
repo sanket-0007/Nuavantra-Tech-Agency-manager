@@ -1,0 +1,69 @@
+import { lazy, Suspense } from "react";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { AuthProvider } from "@/hooks/useAuth";
+import { RequireRole, FullScreenLoader } from "./guards";
+import { ROUTES } from "@/lib/routes";
+
+const LandingPage = lazy(() => import("@/features/landing/LandingPage"));
+const SignupPage = lazy(() => import("@/features/auth/SignupPage"));
+const AdminLoginPage = lazy(() => import("@/features/auth/AdminLoginPage"));
+const EmployeeLoginPage = lazy(() => import("@/features/auth/EmployeeLoginPage"));
+const SuperAdminLoginPage = lazy(() => import("@/features/auth/SuperAdminLoginPage"));
+const VerifyEmailPage = lazy(() => import("@/features/auth/VerifyEmailPage"));
+const ForgotPasswordPage = lazy(() => import("@/features/auth/ForgotPasswordPage"));
+const JoinPage = lazy(() => import("@/features/auth/JoinPage"));
+const AdminHome = lazy(() => import("@/features/admin/AdminHome"));
+const EmployeeHome = lazy(() => import("@/features/employee/EmployeeHome"));
+const SuperAdminHome = lazy(() => import("@/features/superadmin/SuperAdminHome"));
+const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
+const TermsPage = lazy(() => import("@/features/legal/TermsPage"));
+const NotFoundPage = lazy(() => import("@/features/NotFoundPage"));
+
+export function AppRouter() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Suspense fallback={<FullScreenLoader />}>
+          <Routes>
+            <Route path={ROUTES.landing} element={<LandingPage />} />
+            <Route path={ROUTES.signup} element={<SignupPage />} />
+            <Route path={ROUTES.adminLogin} element={<AdminLoginPage />} />
+            <Route path={ROUTES.employeeLogin} element={<EmployeeLoginPage />} />
+            <Route path={ROUTES.superAdminLogin} element={<SuperAdminLoginPage />} />
+            <Route path={ROUTES.verifyEmail} element={<VerifyEmailPage />} />
+            <Route path={ROUTES.forgotPassword} element={<ForgotPasswordPage />} />
+            <Route path="/join/:token" element={<JoinPage />} />
+            <Route path={ROUTES.privacy} element={<PrivacyPage />} />
+            <Route path={ROUTES.terms} element={<TermsPage />} />
+
+            <Route
+              path={ROUTES.admin}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <AdminHome />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.employee}
+              element={
+                <RequireRole role="employee">
+                  <EmployeeHome />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdmin}
+              element={
+                <RequireRole role="superAdmin">
+                  <SuperAdminHome />
+                </RequireRole>
+              }
+            />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </Suspense>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}

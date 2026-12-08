@@ -1,0 +1,135 @@
+"""Test fixtures: app built with in-memory fakes (no emulators required).
+
+Env vars are set BEFORE any app import so module-level settings/limiters see them.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("FIREBASE_PROJECT_ID", "nuavantra-test")
+os.environ.setdefault("USE_FIREBASE_EMULATORS", "true")
+import base64 as _base64
+
+# Valid 32-byte Fernet key for tests (deterministic, non-secret).
+os.environ.setdefault(
+    "MFA_ENCRYPTION_KEY",
+    _base64.urlsafe_b64encode(b"0123456789abcdef0123456789abcdef").decode(),
+)
+# keep auth limits realistic (10/min) — tests isolate via unique X-Forwarded-For
+os.environ.setdefault("RATE_LIMIT_AUTH_PER_MINUTE", "10")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.core.deps import (
+    clear_context_cache,
+    get_agency_repository,
+    get_audit_repository,
+    get_invite_repository,
+    get_platform_repository,
+    get_user_repository,
+    set_claims_manager,
+    set_token_verifier,
+)
+from app.main import create_app
+from tests.fakes import (
+    FakeAgencyRepository,
+    FakeAuditRepository,
+    FakeClaimsManager,
+    FakeInviteRepository,
+    FakePlatformRepository,
+    FakeTokenVerifier,
+    FakeUserRepository,
+    make_agency_doc,
+    make_user_doc,
+)
+
+
+class TestEnv:
+    def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform):
+        self.app = app
+        self.client = client
+        self.verifier = verifier
+        self.claims = claims
+        self.users = users
+        self.agencies = agencies
+        self.invites = invites
+        self.audit = audit
+        self.platform = platform
+        # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
+        self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
+
+    def headers(self, token: str | None = None) -> dict[str, str]:
+        h = {"X-Forwarded-For": self.ip}
+        if token:
+            h["Authorization"] = f"Bearer {token}"
+        return h
+
+    def register_user(
+        self,
+        uid: str,
+        *,
+        role: str | None = None,
+        agency_id: str | None = None,
+        email: str | None = None,
+        email_verified: bool = True,
+        create_doc: bool = True,
+        **doc_extra,
+    ) -> str:
+        """Issue a token; optionally pre-create the profile doc + claims."""
+        token = self.verifier.issue(
+            uid,
+            email=email,
+            email_verified=email_verified,
+            role=role,
+            agency_id=agency_id,
+        )
+        if create_doc and role:
+            self.users.store[uid] = make_user_doc(
+                uid, agency_id=agency_id, role=role, email=email or f"{uid}@example.com", **doc_extra
+            )
+        if role and agency_id:
+            self.verifier.set_claims_for(token, role, agency_id)
+        return token
+
+    def add_agency(self, agency_id: str, **kwargs) -> dict:
+        doc = make_agency_doc(agency_id, **kwargs)
+        self.agencies.store[agency_id] = doc
+        return doc
+
+
+@pytest.fixture
+def env() -> TestEnv:
+    settings = Settings(_env_file=None, app_env="test", docs_enabled=True)
+    app = create_app(settings)
+
+    verifier = FakeTokenVerifier()
+    claims = FakeClaimsManager(verifier)
+    users = FakeUserRepository()
+    agencies = FakeAgencyRepository()
+    invites = FakeInviteRepository()
+    audit = FakeAuditRepository()
+    platform = FakePlatformRepository()
+
+    app.dependency_overrides[get_user_repository] = lambda: users
+    app.dependency_overrides[get_agency_repository] = lambda: agencies
+    app.dependency_overrides[get_invite_repository] = lambda: invites
+    app.dependency_overrides[get_audit_repository] = lambda: audit
+    app.dependency_overrides[get_platform_repository] = lambda: platform
+    set_token_verifier(verifier)
+    set_claims_manager(claims)
+    clear_context_cache()
+
+    client = TestClient(app, raise_server_exceptions=False)
+    test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform)
+    try:
+        yield test_env
+    finally:
+        app.dependency_overrides.clear()
+        set_token_verifier(None)
+        set_claims_manager(None)
+        clear_context_cache()

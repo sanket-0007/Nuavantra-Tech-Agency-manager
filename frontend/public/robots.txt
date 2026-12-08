@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /employee
+Disallow: /nuavantra-admin
+Disallow: /join/
+
+Sitemap: https://nuavantra.tech/sitemap.xml

@@ -1,0 +1,42 @@
+/** Role → home route mapping (pure, unit tested). */
+import type { Role } from "./types";
+
+export const ROUTES = {
+  landing: "/",
+  signup: "/signup",
+  adminLogin: "/admin-login",
+  employeeLogin: "/employee-login",
+  superAdminLogin: "/nuavantra-admin/login",
+  verifyEmail: "/verify-email",
+  forgotPassword: "/forgot-password",
+  join: "/join",
+  admin: "/admin",
+  employee: "/employee",
+  superAdmin: "/nuavantra-admin",
+  privacy: "/privacy",
+  terms: "/terms"
+} as const;
+
+export function homeForRole(role: Role | null | undefined): string {
+  switch (role) {
+    case "agencyAdmin":
+      return ROUTES.admin;
+    case "employee":
+      return ROUTES.employee;
+    case "superAdmin":
+      return ROUTES.superAdmin;
+    default:
+      return ROUTES.landing;
+  }
+}
+
+export function loginPageForRole(role: Role | null | undefined): string {
+  switch (role) {
+    case "employee":
+      return ROUTES.employeeLogin;
+    case "superAdmin":
+      return ROUTES.superAdminLogin;
+    default:
+      return ROUTES.adminLogin;
+  }
+}
