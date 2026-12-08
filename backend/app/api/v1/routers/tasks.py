@@ -12,6 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.api.v1.routers.notifications import get_notification_repository
 from app.core.deps import (
     RequestContext,
     agency_scope,
@@ -452,6 +453,7 @@ def assign_task(
     payload: TaskAssign,
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
+    notifications=Depends(get_notification_repository),
     audit=Depends(get_audit_repository),
 ) -> dict:
     scope = agency_scope(ctx)
@@ -459,6 +461,16 @@ def assign_task(
                           actor_uid=ctx.verified.uid)
     _audit(audit, ctx, action="task.assigned", target_id=task_id,
            changes={"assigneeUid": ("-", str(payload.assigneeUid))})
+    if payload.assigneeUid and payload.assigneeUid != ctx.verified.uid:
+        notifications.create(
+            scope,
+            recipient_id=payload.assigneeUid,
+            type="task.assigned",
+            title=f"{ctx.verified.email or 'Someone'} assigned you: {updated.title}",
+            body=f"Priority {updated.priority} · due {updated.due_date or '—'}",
+            link="/employee/tasks",
+            actor_uid=ctx.verified.uid,
+        )
     return _task_out(updated)
 
 
@@ -536,12 +548,25 @@ def add_comment(
     payload: CommentCreate,
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
+    notifications=Depends(get_notification_repository),
 ) -> dict:
+    scope = agency_scope(ctx)
     name = ((ctx.user or {}).get("displayName") or ctx.verified.email or "Team member")
     comment = repo.add_comment(
-        agency_scope(ctx), task_id, author_uid=ctx.verified.uid,
+        scope, task_id, author_uid=ctx.verified.uid,
         author_name=name, body=payload.body.strip(),
     )
+    task = repo.require(scope, task_id)
+    if task.assignee_uid and task.assignee_uid != ctx.verified.uid:
+        notifications.create(
+            scope,
+            recipient_id=task.assignee_uid,
+            type="task.commented",
+            title=f"{name} commented on: {task.title}",
+            body=payload.body.strip()[:120],
+            link="/employee/tasks",
+            actor_uid=ctx.verified.uid,
+        )
     return {"id": comment.id, "authorUid": comment.author_uid,
             "authorName": comment.author_name, "body": comment.body,
             "createdAt": comment.created_at}

@@ -5,6 +5,7 @@
  */
 import { initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, type Auth } from "firebase/auth";
+import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string,
@@ -17,6 +18,7 @@ const config = {
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
+let db: Firestore | null = null;
 
 export function getFirebaseApp(): FirebaseApp {
   if (!app) {
@@ -38,6 +40,25 @@ export function getFirebaseAuth(): Auth {
     }
   }
   return auth;
+}
+
+/**
+ * Firestore client — used ONLY for the two read-only realtime listener paths
+ * (presence board, own notifications). The browser never writes Firestore.
+ */
+export function getFirebaseFirestore(): Firestore {
+  if (!db) {
+    db = getFirestore(getFirebaseApp());
+    if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true") {
+      connectFirestoreEmulator(db, "localhost", 8080);
+    }
+  }
+  return db;
+}
+
+/** True when the Firebase web config is present (realtime available). */
+export function hasFirebaseConfig(): boolean {
+  return Boolean(config.apiKey);
 }
 
 export const API_BASE_URL: string = (

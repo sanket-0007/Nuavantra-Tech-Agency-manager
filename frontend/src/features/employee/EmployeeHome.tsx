@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { EmployeePage } from "@/features/employee/EmployeeTabBar";
+import { useSetPresence } from "@/hooks/useRealtime";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarCheck, ClipboardList, PlayCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +38,8 @@ export default function EmployeeHome() {
   return (
     <EmployeePage>
     <DashboardShell workspaceLabel={me?.agency?.name || "My workspace"}>
+
+      <PresenceControls />
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
           My Day{me?.user.displayName ? `, ${(me.user.displayName || "").split(" ")[0]}` : ""}
@@ -133,5 +137,75 @@ export default function EmployeeHome() {
       </Card>
     </DashboardShell>
     </EmployeePage>
+  );
+}
+
+
+function PresenceControls() {
+  const { set } = useSetPresence();
+  const [status, setStatus] = useState<"working" | "paused" | "offline">("working");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const change = async (next: "working" | "paused" | "offline") => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await set(next);
+      setStatus(next);
+      setMsg(next === "working" ? "You're on the clock ⏱" : next === "paused" ? "Paused — back soon" : "Marked offline");
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Could not update presence.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="mb-6">
+      <CardTitle>My presence</CardTitle>
+      <CardDescription>
+        The owner sees this live on the team board. Stale updates show as offline automatically.
+      </CardDescription>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <button
+          onClick={() => void change("working")}
+          disabled={busy}
+          aria-pressed={status === "working"}
+          className={`min-h-[56px] rounded-xl border-2 px-4 py-3 text-sm font-semibold transition-colors ${
+            status === "working"
+              ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40"
+              : "border-slate-200 text-slate-600 hover:border-emerald-300 dark:border-slate-700 dark:text-slate-300"
+          }`}
+        >
+          ▶ Working
+        </button>
+        <button
+          onClick={() => void change("paused")}
+          disabled={busy}
+          aria-pressed={status === "paused"}
+          className={`min-h-[56px] rounded-xl border-2 px-4 py-3 text-sm font-semibold transition-colors ${
+            status === "paused"
+              ? "border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/40"
+              : "border-slate-200 text-slate-600 hover:border-amber-300 dark:border-slate-700 dark:text-slate-300"
+          }`}
+        >
+          ⏸ Paused
+        </button>
+        <button
+          onClick={() => void change("offline")}
+          disabled={busy}
+          aria-pressed={status === "offline"}
+          className={`min-h-[56px] rounded-xl border-2 px-4 py-3 text-sm font-semibold transition-colors ${
+            status === "offline"
+              ? "border-slate-500 bg-slate-100 text-slate-700 dark:bg-slate-800"
+              : "border-slate-200 text-slate-600 hover:border-slate-400 dark:border-slate-700 dark:text-slate-300"
+          }`}
+        >
+          ⏹ Offline
+        </button>
+      </div>
+      {msg && <p className="mt-3 text-sm text-slate-500">{msg}</p>}
+    </Card>
   );
 }

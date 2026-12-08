@@ -598,3 +598,58 @@ class TestRecurringSpawn:
             task_id=_uniq("t"),
         )
         assert _spawn_recurring(repo, agency, plain, actor_uid="root") is None
+
+
+# ---------------------------------- presence & notifications (batch F)
+
+
+class TestPresenceRepository:
+    def test_set_and_list(self, db):
+        from app.repositories.presence import PresenceRepository
+
+        repo = PresenceRepository(db)
+        agency = _uniq("ag")
+        other = _uniq("ag")
+        repo.set_status(agency, "u1", status="working", display_name="Ada", task_id="t1")
+        repo.set_status(agency, "u2", status="paused", display_name="Bo")
+        rows = repo.list_agency(agency)
+        assert len(rows) == 2
+        assert {r["uid"] for r in rows} == {"u1", "u2"}
+        assert repo.list_agency(other) == []
+        # update flips status in place (one doc per user)
+        repo.set_status(agency, "u1", status="offline", display_name="Ada")
+        rows = {r["uid"]: r["status"] for r in repo.list_agency(agency)}
+        assert rows["u1"] == "offline"
+        assert len(repo.list_agency(agency)) == 2
+
+
+class TestNotificationRepository:
+    def test_create_list_read_and_tenant_isolation(self, db):
+        from app.repositories.notifications import NotificationRepository
+
+        repo = NotificationRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        n1 = repo.create(agency, recipient_id="u1", type="task.assigned", title="Assigned: X")
+        repo.create(agency, recipient_id="u1", type="task.commented", title="Comment on X")
+        repo.create(agency, recipient_id="u2", type="task.assigned", title="For u2")
+        repo.create(other, recipient_id="u1", type="task.assigned", title="Other agency")
+
+        mine = repo.list_for(agency, "u1")
+        assert len(mine) == 2  # other-agency copy excluded
+        assert repo.unread_count(agency, "u1") == 2
+
+        repo.mark_read(agency, "u1", n1["id"])
+        assert repo.unread_count(agency, "u1") == 1
+        unread = repo.list_for(agency, "u1", unread_only=True)
+        assert len(unread) == 1
+
+        # marking someone else's → 404
+        from app.core.errors import AppError
+
+        with pytest.raises(AppError):
+            repo.mark_read(agency, "u2", n1["id"])
+        with pytest.raises(AppError):
+            repo.mark_read(other, "u1", n1["id"])
+
+        assert repo.mark_all_read(agency, "u1") == 1
+        assert repo.unread_count(agency, "u1") == 0

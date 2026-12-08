@@ -10,6 +10,8 @@ import { AdminNav } from "@/components/shell/AdminNav";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import type { Paged } from "@/lib/types";
+import { effectiveStatus, usePresenceBoard } from "@/hooks/useRealtime";
+import { useAuth } from "@/hooks/useAuth";
 
 interface EmployeeRow {
   uid: string;
@@ -225,6 +227,60 @@ function EmployeeCard({ emp, onChanged }: { emp: EmployeeRow; onChanged: () => v
   );
 }
 
+function PresenceBoard() {
+  const { me } = useAuth();
+  const { rows, error, source } = usePresenceBoard(me?.agency?.id, true);
+
+  return (
+    <Card className="mb-6">
+      <div className="flex items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2">
+          <span className="relative flex h-2.5 w-2.5" aria-hidden>
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+          </span>
+          Live team board
+        </CardTitle>
+        <span className="text-xs text-slate-400">
+          {source === "realtime" ? "realtime" : source === "poll" ? "refreshing every 15s" : "off"}
+        </span>
+      </div>
+      <CardDescription>
+        Presence as your team sets it — stale heartbeats (over 2.5 min) show as offline.
+      </CardDescription>
+      {error && <Alert variant="error" className="mt-3">{error}</Alert>}
+      <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.length === 0 && !error && (
+          <li className="text-sm text-slate-500">
+            Nobody has started a session yet — ask your team to hit "Working".
+          </li>
+        )}
+        {rows.map((r) => {
+          const eff = effectiveStatus(r);
+          return (
+            <li key={r.uid} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+                  {r.displayName || r.uid}
+                </p>
+                <p className="truncate text-xs text-slate-500">
+                  {eff === "working" ? (r.taskId ? "working on a task" : "on the clock") : eff === "paused" ? "on a break" : "offline"}
+                </p>
+              </div>
+              <span
+                aria-label={eff}
+                className={`h-3 w-3 shrink-0 rounded-full ${
+                  eff === "working" ? "bg-emerald-500" : eff === "paused" ? "bg-amber-500" : "bg-slate-400"
+                }`}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
 export default function EmployeesPage() {
   const queryClient = useQueryClient();
 
@@ -245,6 +301,8 @@ export default function EmployeesPage() {
           the API on every request.
         </p>
       </div>
+
+      <PresenceBoard />
 
       {roster.isLoading ? (
         <LoadingBlock label="Loading roster…" />

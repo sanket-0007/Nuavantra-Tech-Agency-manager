@@ -25,6 +25,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
+from app.api.v1.routers.notifications import get_notification_repository
+from app.api.v1.routers.presence import get_presence_repository
 from app.api.v1.routers.tasks import (
     get_board_repository,
     get_task_repository,
@@ -49,7 +51,9 @@ from tests.fakes import (
     FakeClaimsManager,
     FakeClientRepository,
     FakeInviteRepository,
+    FakeNotificationRepository,
     FakePlatformRepository,
+    FakePresenceRepository,
     FakeServiceRepository,
     FakeTaskRepository,
     FakeTaskTemplateRepository,
@@ -62,7 +66,8 @@ from tests.fakes import (
 
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
-                 clients=None, services=None, tasks=None, board=None, templates=None):
+                 clients=None, services=None, tasks=None, board=None, templates=None,
+                 presence=None, notifications=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -77,6 +82,8 @@ class TestEnv:
         self.tasks = tasks
         self.board = board
         self.templates = templates
+        self.presence = presence
+        self.notifications = notifications
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -136,8 +143,12 @@ def env() -> TestEnv:
     tasks = FakeTaskRepository()
     board = FakeBoardRepository()
     templates = FakeTaskTemplateRepository()
+    presence = FakePresenceRepository()
+    notifications = FakeNotificationRepository()
 
     app.dependency_overrides[get_template_repository] = lambda: templates
+    app.dependency_overrides[get_presence_repository] = lambda: presence
+    app.dependency_overrides[get_notification_repository] = lambda: notifications
 
     app.dependency_overrides[get_task_repository] = lambda: tasks
     app.dependency_overrides[get_board_repository] = lambda: board
@@ -154,7 +165,7 @@ def env() -> TestEnv:
 
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
-                       clients, services, tasks, board, templates)
+                       clients, services, tasks, board, templates, presence, notifications)
     try:
         yield test_env
     finally:

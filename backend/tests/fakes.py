@@ -824,3 +824,75 @@ class FakeTaskTemplateRepository:
             for r in rows[:limit]
         ]
         return items, None
+
+
+# ---- Phase 2: presence & notifications -------------------------------------
+
+
+class FakePresenceRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def set_status(self, agency_id, uid, *, status, display_name=None, task_id=None):
+        if status not in ("working", "paused", "offline"):
+            raise ValueError(f"invalid presence status: {status}")
+        payload = {"uid": uid, "status": status, "updatedAt": server_now(),
+                   "displayName": display_name, "taskId": task_id}
+        self.store.setdefault(agency_id, {})[uid] = payload
+        return payload
+
+    def list_agency(self, agency_id):
+        rows = list(self.store.get(agency_id, {}).values())
+        rows.sort(key=lambda r: str(r.get("updatedAt") or ""), reverse=True)
+        return [dict(r) for r in rows]
+
+    def get(self, agency_id, uid):
+        rec = self.store.get(agency_id, {}).get(uid)
+        return dict(rec) if rec else None
+
+
+class FakeNotificationRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id):
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, *, recipient_id, type, title, body="", link=None,
+               actor_uid=None):
+        if not recipient_id:
+            raise ValueError("notification needs a recipient")
+        self._seq += 1
+        nid = f"notif-{self._seq:04d}"
+        record = {"recipientId": recipient_id, "type": type, "title": title[:200],
+                  "body": body[:500], "link": link, "actorUid": actor_uid,
+                  "read": False, "createdAt": server_now()}
+        self._bucket(agency_id)[nid] = record
+        return {"id": nid, **record}
+
+    def list_for(self, agency_id, recipient_id, *, unread_only=False, limit=50):
+        pairs = [(k, v) for k, v in self._bucket(agency_id).items()
+                 if v["recipientId"] == recipient_id]
+        if unread_only:
+            pairs = [(k, v) for k, v in pairs if not v["read"]]
+        pairs.sort(key=lambda kv: kv[1].get("createdAt") or server_now(), reverse=True)
+        return [{"id": k, **v} for k, v in pairs[:limit]]
+
+    def unread_count(self, agency_id, recipient_id) -> int:
+        return sum(1 for r in self._bucket(agency_id).values()
+                   if r["recipientId"] == recipient_id and not r["read"])
+
+    def mark_read(self, agency_id, recipient_id, notification_id):
+        rec = self._bucket(agency_id).get(notification_id)
+        if rec is None or rec["recipientId"] != recipient_id:
+            raise AppError("NOTIFICATION_NOT_FOUND", "Notification not found.", 404)
+        rec["read"] = True
+
+    def mark_all_read(self, agency_id, recipient_id) -> int:
+        count = 0
+        for rec in self._bucket(agency_id).values():
+            if rec["recipientId"] == recipient_id and not rec["read"]:
+                rec["read"] = True
+                count += 1
+        return count

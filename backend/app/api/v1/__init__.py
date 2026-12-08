@@ -4,7 +4,18 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1.routers import agencies, auth, clients, employees, health, invites, platform, tasks
+from app.api.v1.routers import (
+    agencies,
+    auth,
+    clients,
+    employees,
+    health,
+    invites,
+    notifications,
+    platform,
+    presence,
+    tasks,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -13,5 +24,7 @@ api_router.include_router(invites.router)
 api_router.include_router(employees.router)
 api_router.include_router(clients.router)
 api_router.include_router(tasks.router)
+api_router.include_router(presence.router)
+api_router.include_router(notifications.router)
 api_router.include_router(agencies.router)
 api_router.include_router(platform.router)
