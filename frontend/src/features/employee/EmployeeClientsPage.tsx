@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { ExternalLink, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -99,6 +99,27 @@ export default function EmployeeClientsPage() {
                     <p className="mt-2 line-clamp-3 text-sm text-slate-500 dark:text-slate-400">
                       {c.notes}
                     </p>
+                  )}
+                  {(c.liveLinks ?? []).length > 0 && (
+                    <ul
+                      className="mt-3 flex flex-wrap gap-2"
+                      data-testid={`live-links-${c.id}`}
+                    >
+                      {(c.liveLinks ?? []).map((link) => (
+                        <li key={link.id}>
+                          <a
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:border-brand-400 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300"
+                            title={link.url}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                            {link.label}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </Card>
               </li>

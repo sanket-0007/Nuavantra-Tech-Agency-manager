@@ -22,6 +22,7 @@ export const ROUTES = {
   employeeClients: "/employee/clients",
   employeeTasks: "/employee/tasks",
   employeeReports: "/employee/reports",
+  employeeMetrics: "/employee/metrics",
   superAdmin: "/nuavantra-admin",
   privacy: "/privacy",
   terms: "/terms"

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { FileText, House, ListChecks, Users } from "lucide-react";
+import { BarChart3, FileText, House, ListChecks, Users } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 
 interface Tab {
@@ -14,7 +14,8 @@ const TABS: Tab[] = [
   { to: ROUTES.employee, label: "Home", icon: House, end: true },
   { to: ROUTES.employeeTasks, label: "Tasks", icon: ListChecks },
   { to: ROUTES.employeeClients, label: "Clients", icon: Users },
-  { to: ROUTES.employeeReports, label: "Reports", icon: FileText }
+  { to: ROUTES.employeeReports, label: "Reports", icon: FileText },
+  { to: ROUTES.employeeMetrics, label: "Metrics", icon: BarChart3 }
 ] as const;
 
 /**
