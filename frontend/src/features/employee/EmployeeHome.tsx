@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { EmployeePage } from "@/features/employee/EmployeeTabBar";
 import { useSetPresence } from "@/hooks/useRealtime";
 import { useQuery } from "@tanstack/react-query";
@@ -146,6 +146,19 @@ function PresenceControls() {
   const [status, setStatus] = useState<"working" | "paused" | "offline">("working");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  // Heartbeat: re-assert presence every 60s while active so the board never
+  // misreads an idle-but-working teammate as stale (stale window is 150s).
+  useEffect(() => {
+    if (status === "offline") return;
+    const timer = setInterval(() => {
+      void set(status).catch(() => {
+        /* transient failure — next heartbeat or action retries */
+      });
+    }, 60_000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
 
   const change = async (next: "working" | "paused" | "offline") => {
     setBusy(true);
