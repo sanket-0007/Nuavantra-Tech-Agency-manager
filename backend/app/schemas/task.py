@@ -134,3 +134,46 @@ class StatusReorder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     keys: list[str] = Field(min_length=1, max_length=10)
+
+
+class TemplateCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=8000)
+    priority: PriorityLiteral = "medium"
+    statusKey: str = Field(default="todo", pattern=STATUS_KEY_RE)
+    labels: list[str] = Field(default_factory=list, max_length=20)
+    checklist: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+    serviceId: str | None = None
+
+    @field_validator("checklist")
+    @classmethod
+    def _checklist(cls, v: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        cleaned = [
+            {"text": str(it.get("text", "")).strip()[:500], "done": False}
+            for it in v
+            if str(it.get("text", "")).strip()
+        ][:200]
+        return cleaned
+
+
+class TemplateUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=8000)
+    priority: PriorityLiteral | None = None
+    statusKey: str | None = Field(default=None, pattern=STATUS_KEY_RE)
+    labels: list[str] | None = Field(default=None, max_length=20)
+    checklist: list[dict[str, Any]] | None = Field(default=None, max_length=200)
+    serviceId: str | None = None
+
+
+class TaskFromTemplate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    templateId: str
+    titleOverride: str | None = Field(default=None, min_length=1, max_length=300)

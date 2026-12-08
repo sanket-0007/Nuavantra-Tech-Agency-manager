@@ -279,3 +279,126 @@ class TestTasks:
             headers=env.headers(token),
         )
         assert r.status_code == 422
+
+
+class TestTemplates:
+    def test_template_crud_and_task_from_template(self, env):
+        token, _ = _admin(env)
+        h = env.headers(token)
+        created = env.client.post(
+            "/api/v1/task-templates",
+            json={
+                "name": "Monthly report",
+                "title": "Prepare {month} report",
+                "description": "Pull metrics + write summary",
+                "priority": "high",
+                "labels": ["report"],
+                "checklist": [{"text": "Pull GA data"}, {"text": "Write summary"}],
+            },
+            headers=h,
+        )
+        assert created.status_code == 201, created.text
+        tpl = created.json()
+        assert tpl["name"] == "Monthly report"
+        assert len(tpl["checklist"]) == 2
+
+        listed = env.client.get("/api/v1/task-templates", headers=h).json()["items"]
+        assert [t["id"] for t in listed] == [tpl["id"]]
+
+        patched = env.client.patch(
+            f"/api/v1/task-templates/{tpl['id']}", json={"priority": "urgent"}, headers=h
+        )
+        assert patched.json()["priority"] == "urgent"
+
+        task = env.client.post(
+            "/api/v1/tasks/from-template", json={"templateId": tpl["id"]}, headers=h
+        )
+        assert task.status_code == 201, task.text
+        body = task.json()
+        assert body["title"] == "Prepare {month} report"
+        assert body["priority"] == "urgent"  # inherited from the patched template
+        assert body["checklistTotal"] == 2
+        assert body["labels"] == ["report"]
+
+        override = env.client.post(
+            "/api/v1/tasks/from-template",
+            json={"templateId": tpl["id"], "titleOverride": "December report"},
+            headers=h,
+        )
+        assert override.json()["title"] == "December report"
+
+        assert env.client.delete(f"/api/v1/task-templates/{tpl['id']}", headers=h).status_code == 204
+        assert env.client.get("/api/v1/task-templates", headers=h).json()["items"] == []
+
+    def test_templates_are_tenant_scoped(self, env):
+        token_a, _ = _admin(env)
+        token_b, _ = _admin(env)
+        tpl = env.client.post(
+            "/api/v1/task-templates",
+            json={"name": "Secret", "title": "Secret task"},
+            headers=env.headers(token_a),
+        ).json()
+        r = env.client.patch(
+            f"/api/v1/task-templates/{tpl['id']}", json={"name": "Hacked"},
+            headers=env.headers(token_b),
+        )
+        assert r.status_code == 404
+
+    def test_employee_can_use_templates(self, env):
+        token, aid = _admin(env)
+        emp = _employee(env, aid)
+        tpl = env.client.post(
+            "/api/v1/task-templates",
+            json={"name": "Onboarding", "title": "Onboard client"},
+            headers=env.headers(token),
+        ).json()
+        r = env.client.post(
+            "/api/v1/tasks/from-template", json={"templateId": tpl["id"]},
+            headers=env.headers(emp),
+        )
+        assert r.status_code == 201
+
+
+class TestRecurring:
+    def test_completing_recurring_task_spawns_next_occurrence(self, env):
+        token, _ = _admin(env)
+        h = env.headers(token)
+        tid = env.client.post(
+            "/api/v1/tasks",
+            json={"title": "Weekly report", "recurrence": "weekly",
+                  "dueDate": "2026-12-07", "priority": "medium"},
+            headers=h,
+        ).json()["id"]
+
+        moved = env.client.post(f"/api/v1/tasks/{tid}/move", json={"statusKey": "done"}, headers=h)
+        assert moved.status_code == 200
+        body = moved.json()
+        assert body["recurringNextId"]
+        next_id = body["recurringNextId"]
+
+        nxt = env.client.get(f"/api/v1/tasks/{next_id}", headers=h).json()
+        assert nxt["title"] == "Weekly report"
+        assert nxt["statusKey"] == "todo"
+        assert nxt["dueDate"] == "2026-12-14"  # +7 days
+        assert nxt["recurrence"] == "weekly"
+        assert nxt["parentTaskId"] == tid
+        assert nxt["completedAt"] is None
+
+    def test_non_recurring_completion_spawns_nothing(self, env):
+        token, _ = _admin(env)
+        h = env.headers(token)
+        tid = env.client.post("/api/v1/tasks", json={"title": "Once"}, headers=h).json()["id"]
+        moved = env.client.post(f"/api/v1/tasks/{tid}/move", json={"statusKey": "done"}, headers=h)
+        assert "recurringNextId" not in moved.json()
+
+    def test_monthly_recurrence_clamps_day(self, env):
+        token, _ = _admin(env)
+        h = env.headers(token)
+        tid = env.client.post(
+            "/api/v1/tasks",
+            json={"title": "Invoice run", "recurrence": "monthly", "dueDate": "2026-01-31"},
+            headers=h,
+        ).json()["id"]
+        moved = env.client.post(f"/api/v1/tasks/{tid}/move", json={"statusKey": "done"}, headers=h)
+        nxt = env.client.get(f"/api/v1/tasks/{moved.json()['recurringNextId']}", headers=h).json()
+        assert nxt["dueDate"] == "2026-02-28"

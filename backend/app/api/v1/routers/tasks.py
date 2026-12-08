@@ -19,10 +19,12 @@ from app.core.deps import (
     require_permission,
 )
 from app.core.errors import AppError
+from app.core.ids import new_doc_id
 from app.core.permissions import Permission
 from app.core.rate_limit import rate_limit
 from app.models.task import BoardConfig, Task
 from app.repositories.base import server_now
+from app.repositories.task_templates import TaskTemplateRepository
 from app.repositories.tasks import BoardRepository, TaskRepository
 from app.schemas.task import (
     BulkAssign,
@@ -33,8 +35,11 @@ from app.schemas.task import (
     StatusUpdate,
     TaskAssign,
     TaskCreate,
+    TaskFromTemplate,
     TaskMove,
     TaskUpdate,
+    TemplateCreate,
+    TemplateUpdate,
 )
 
 router = APIRouter(tags=["tasks"])
@@ -48,6 +53,10 @@ def get_task_repository() -> TaskRepository:
 
 def get_board_repository() -> BoardRepository:
     return BoardRepository()
+
+
+def get_template_repository() -> TaskTemplateRepository:
+    return TaskTemplateRepository()
 
 
 def _task_out(t: Task) -> dict[str, Any]:
@@ -88,6 +97,56 @@ def _board_out(board: BoardConfig) -> dict[str, Any]:
 def _ensure_status(board: BoardConfig, key: str) -> None:
     if key not in {s["key"] for s in board.statuses}:
         raise AppError("UNKNOWN_STATUS", f"Unknown board status '{key}'.", 422)
+
+
+def _next_due_date(current: str | None, recurrence: str) -> str | None:
+    """Bump an ISO date by the recurrence interval (calendar-aware for monthly)."""
+    from datetime import date, timedelta
+
+    try:
+        base = date.fromisoformat(current) if current else date.today()
+    except ValueError:
+        base = date.today()
+    if recurrence == "daily":
+        return (base + timedelta(days=1)).isoformat()
+    if recurrence == "weekly":
+        return (base + timedelta(days=7)).isoformat()
+    if recurrence == "monthly":
+        month = base.month + 1
+        year = base.year
+        if month > 12:
+            month, year = 1, year + 1
+        day = min(base.day, 28)  # safe clamp
+        return date(year, month, day).isoformat()
+    return None
+
+
+def _spawn_recurring(
+    repo: TaskRepository,
+    scope: str,
+    finished,
+    *,
+    actor_uid: str,
+) -> Task | None:
+    """When a recurring task lands in Done, open the next occurrence."""
+    if not finished.recurrence or finished.recurrence == "none":
+        return None
+    data = {
+        "title": finished.title,
+        "description": finished.description,
+        "statusKey": "todo",
+        "priority": finished.priority,
+        "dueDate": _next_due_date(finished.due_date, finished.recurrence),
+        "labels": list(finished.labels),
+        "clientId": finished.client_id,
+        "serviceId": finished.service_id,
+        "assigneeUid": finished.assignee_uid,
+        "createdBy": actor_uid,
+        "recurrence": finished.recurrence,
+        "parentTaskId": finished.id,
+        "checklist": [c.to_record() for c in finished.checklist],
+    }
+    return repo.create(scope, data)
 
 
 def _audit(audit_repo, ctx: RequestContext, *, action: str, target_id: str,
@@ -375,9 +434,16 @@ def move_task(
         scope, task_id, status_key=payload.statusKey, position=payload.position,
         actor_uid=ctx.verified.uid, expected_version=payload.expectedVersion,
     )
+    successor = None
+    if moved.status_key == "done":
+        successor = _spawn_recurring(repo, scope, moved, actor_uid=ctx.verified.uid)
     _audit(audit, ctx, action="task.moved", target_id=task_id,
-           changes={"statusKey": ("-", payload.statusKey)})
-    return _task_out(moved)
+           changes={"statusKey": ("-", payload.statusKey),
+                    "recurringSpawned": (False, successor is not None)})
+    out = _task_out(moved)
+    if successor is not None:
+        out["recurringNextId"] = successor.id
+    return out
 
 
 @router.post("/tasks/{task_id}/assign")
@@ -521,6 +587,165 @@ def replace_checklist(
         agency_scope(ctx), task_id, payload.items, actor_uid=ctx.verified.uid
     )
     return _task_out(updated)
+
+
+# ----------------------------------------------------------- templates
+
+
+def _template_out(t) -> dict[str, Any]:
+    return {
+        "id": t.id,
+        "name": t.name,
+        "title": t.title,
+        "description": t.description,
+        "priority": t.priority,
+        "statusKey": t.status_key,
+        "labels": t.labels,
+        "checklist": t.checklist,
+        "serviceId": t.service_id,
+        "createdBy": t.created_by,
+        "createdAt": t.created_at,
+        "updatedAt": t.updated_at,
+    }
+
+
+@router.get("/task-templates")
+def list_templates(
+    response: Response,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    repo: TaskTemplateRepository = Depends(get_template_repository),
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict:
+    items, next_cursor = repo.list(agency_scope(ctx), cursor=cursor, limit=limit)
+    if next_cursor:
+        response.headers["X-Next-Cursor"] = next_cursor
+    return {"items": [_template_out(t) for t in items], "nextCursor": next_cursor}
+
+
+@router.post(
+    "/task-templates",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def create_template(
+    payload: TemplateCreate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskTemplateRepository = Depends(get_template_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    template_id = new_doc_id()
+    data = payload.model_dump()
+    data["createdBy"] = ctx.verified.uid
+    created = repo.create(scope, data, template_id=template_id)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "task_template.created", "targetType": "taskTemplate",
+         "targetId": template_id, "agencyId": scope, "metadata": {"name": created.name}},
+    )
+    return _template_out(created)
+
+
+@router.patch("/task-templates/{template_id}")
+def update_template(
+    template_id: str,
+    payload: TemplateUpdate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskTemplateRepository = Depends(get_template_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    repo.require(scope, template_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise AppError("NO_CHANGES", "No changes supplied.", 422)
+    if "checklist" in changes and changes["checklist"] is not None:
+        changes["checklist"] = [
+            {"text": str(it.get("text", "")).strip()[:500], "done": False}
+            for it in changes["checklist"]
+            if str(it.get("text", "")).strip()
+        ][:200]
+    updated = repo.update(scope, template_id, changes)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "task_template.updated", "targetType": "taskTemplate",
+         "targetId": template_id, "agencyId": scope,
+         "metadata": {"changes": {k: str(v) for k, v in changes.items()}}},
+    )
+    return _template_out(updated)
+
+
+@router.delete(
+    "/task-templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def delete_template(
+    template_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskTemplateRepository = Depends(get_template_repository),
+    audit=Depends(get_audit_repository),
+) -> Response:
+    scope = agency_scope(ctx)
+    repo.require(scope, template_id)
+    repo.delete(scope, template_id)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "task_template.deleted", "targetType": "taskTemplate",
+         "targetId": template_id, "agencyId": scope, "metadata": {}},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/tasks/from-template",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def create_task_from_template(
+    payload: TaskFromTemplate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    template_repo: TaskTemplateRepository = Depends(get_template_repository),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    template = template_repo.require(scope, payload.templateId)
+    _ensure_status(board_repo.get(scope), template.status_key)
+    created = repo.create(
+        scope,
+        {
+            "title": payload.titleOverride or template.title,
+            "description": template.description,
+            "statusKey": template.status_key,
+            "priority": template.priority,
+            "dueDate": None,
+            "labels": list(template.labels),
+            "clientId": None,
+            "serviceId": template.service_id,
+            "assigneeUid": None,
+            "createdBy": ctx.verified.uid,
+            "recurrence": None,
+            "checklist": [
+                {"id": new_doc_id(), "text": str(it.get("text", ""))[:500], "done": False}
+                for it in template.checklist
+                if str(it.get("text", "")).strip()
+            ],
+        },
+    )
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "task.created_from_template", "targetType": "task",
+         "targetId": created.id, "agencyId": scope,
+         "metadata": {"templateId": template.id}},
+    )
+    return _task_out(created)
 
 
 __all__ = ["router"]

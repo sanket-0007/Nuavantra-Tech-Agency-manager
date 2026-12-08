@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Plus, Settings2, Users, X } from "lucide-react";
+import { CheckSquare, LayoutTemplate, Plus, Settings2, Users, X } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,134 @@ import { KanbanBoard } from "@/features/tasks/KanbanBoard";
 import { TaskDetail } from "@/features/tasks/TaskDetail";
 import { api } from "@/lib/api";
 import type { BoardStatus, KanbanBoardData, Paged, Task } from "@/lib/types";
+
+interface TaskTemplate {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  priority: string;
+  labels: string[];
+  checklist: { text: string }[];
+}
+
+function TemplatePanel({ onUse }: { onUse: (t: TaskTemplate) => void }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const templates = useQuery({
+    queryKey: ["task-templates"],
+    queryFn: () => api<Paged<TaskTemplate>>("/task-templates?limit=50")
+  });
+
+  const create = useMutation({
+    mutationFn: () =>
+      api<TaskTemplate>("/task-templates", {
+        method: "POST",
+        body: { name: name.trim(), title: title.trim() }
+      }),
+    onSuccess: () => {
+      setName("");
+      setTitle("");
+      setError(null);
+      void queryClient.invalidateQueries({ queryKey: ["task-templates"] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not save template.")
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/task-templates/${id}`, { method: "DELETE" }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["task-templates"] })
+  });
+
+  return (
+    <div className="mb-4">
+      <Button size="sm" variant="secondary" onClick={() => setOpen((v) => !v)}>
+        <LayoutTemplate className="h-4 w-4" aria-hidden /> Templates
+        {templates.data ? ` (${templates.data.items.length})` : ""}
+      </Button>
+      {open && (
+        <Card className="mt-3">
+          <CardTitle>Task templates</CardTitle>
+          <CardDescription>
+            Blueprints for repeated work — pick one to start a pre-filled task.
+          </CardDescription>
+          {error && (
+            <Alert variant="error" className="mt-3">
+              {error}
+            </Alert>
+          )}
+          <ul className="mt-3 space-y-2">
+            {(templates.data?.items || []).map((t) => (
+              <li key={t.id} className="flex items-center justify-between gap-2">
+                <button
+                  className="min-w-0 flex-1 rounded-lg px-2 py-2 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-900"
+                  onClick={() => onUse(t)}
+                >
+                  <span className="font-medium">{t.name}</span>
+                  <span className="ml-2 text-xs text-slate-500">→ {t.title}</span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-red-600"
+                  onClick={() => {
+                    if (window.confirm(`Delete template "${t.name}"?`)) remove.mutate(t.id);
+                  }}
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </Button>
+              </li>
+            ))}
+            {(templates.data?.items.length ?? 0) === 0 && (
+              <li className="text-sm text-slate-500">No templates yet.</li>
+            )}
+          </ul>
+          <form
+            className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim() && title.trim()) create.mutate();
+            }}
+          >
+            <div>
+              <Label htmlFor="tpl-name">Template name *</Label>
+              <Input
+                id="tpl-name"
+                required
+                maxLength={120}
+                placeholder="Monthly report"
+                className="mt-1"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="tpl-title">Task title *</Label>
+              <Input
+                id="tpl-title"
+                required
+                maxLength={300}
+                placeholder="Prepare monthly report"
+                className="mt-1"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={create.isPending}>
+                Add
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+    </div>
+  );
+}
 
 const STATUS_COLORS = ["slate", "blue", "amber", "emerald", "red", "violet", "cyan", "rose"];
 
@@ -270,6 +398,13 @@ export default function AdminTasksPage() {
           </div>
         </Card>
       )}
+
+      <TemplatePanel
+        onUse={(t) => {
+          setNewOpen(true);
+          setTitle(t.title);
+        }}
+      />
 
       <StatusManager statuses={statuses} onSaved={invalidate} />
 

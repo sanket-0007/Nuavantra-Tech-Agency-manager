@@ -539,3 +539,62 @@ class TestTaskRepository:
         repo.soft_delete(agency, tid)
         assert repo.board(agency) == []
         assert repo.require(agency, tid).is_deleted is True
+
+
+# ------------------------------------- templates & recurring (Phase 2 batch D)
+
+
+class TestTaskTemplateRepository:
+    def test_crud_and_tenant_isolation(self, db):
+        from app.repositories.task_templates import TaskTemplateRepository
+
+        repo = TaskTemplateRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        tid = _uniq("tpl")
+        created = repo.create(
+            agency,
+            {"name": "Monthly report", "title": "Report {m}", "description": "",
+             "priority": "high", "statusKey": "todo", "labels": ["report"],
+             "checklist": [{"text": "pull data", "done": False}],
+             "serviceId": None, "createdBy": "root"},
+            template_id=tid,
+        )
+        assert created.name == "Monthly report"
+        assert repo.get(other, tid) is None  # tenant isolation
+        repo.update(agency, tid, {"priority": "urgent"})
+        assert repo.require(agency, tid).priority == "urgent"
+        items, _ = repo.list(agency)
+        assert [t.id for t in items] == [tid]
+        repo.delete(agency, tid)
+        assert repo.list(agency)[0] == []
+
+
+class TestRecurringSpawn:
+    def test_spawn_creates_successor_with_bumped_due_date(self, db):
+        from app.api.v1.routers.tasks import _spawn_recurring
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency = _uniq("ag")
+        task = repo.create(
+            agency,
+            {"title": "Weekly report", "statusKey": "done", "priority": "medium",
+             "labels": [], "clientId": None, "serviceId": None, "assigneeUid": None,
+             "dueDate": "2026-12-07", "description": "", "createdBy": "root",
+             "recurrence": "weekly"},
+            task_id=_uniq("t"),
+        )
+        successor = _spawn_recurring(repo, agency, task, actor_uid="root")
+        assert successor is not None
+        assert successor.due_date == "2026-12-14"
+        assert successor.status_key == "todo"
+        assert successor.parent_task_id == task.id
+        # non-recurring → no successor
+        plain = repo.create(
+            agency,
+            {"title": "Once", "statusKey": "done", "priority": "low", "labels": [],
+             "clientId": None, "serviceId": None, "assigneeUid": None, "dueDate": None,
+             "description": "", "createdBy": "root", "recurrence": None},
+            task_id=_uniq("t"),
+        )
+        assert _spawn_recurring(repo, agency, plain, actor_uid="root") is None

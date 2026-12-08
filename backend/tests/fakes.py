@@ -772,3 +772,55 @@ class FakeTaskRepository:
             and r.get("statusKey") != "done"
         ]
         return len(rows)
+
+
+class FakeTaskTemplateRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, data, *, template_id):
+        from app.models.task_template import TaskTemplate
+
+        self._seq += 1
+        template_id = template_id or f"tpl-{self._seq:04d}"
+        now = server_now()
+        record = {**data, "agencyId": agency_id, "createdAt": now, "updatedAt": now,
+                  "schemaVersion": 1}
+        self._bucket(agency_id)[template_id] = record
+        return TaskTemplate.from_record(template_id, record)
+
+    def get(self, agency_id, template_id):
+        from app.models.task_template import TaskTemplate
+
+        rec = self._bucket(agency_id).get(template_id)
+        return TaskTemplate.from_record(template_id, rec) if rec else None
+
+    def require(self, agency_id, template_id):
+        found = self.get(agency_id, template_id)
+        if found is None:
+            raise AppError("TEMPLATE_NOT_FOUND", "Template not found.", 404)
+        return found
+
+    def update(self, agency_id, template_id, changes):
+        self.require(agency_id, template_id)
+        self._bucket(agency_id)[template_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, template_id)
+
+    def delete(self, agency_id, template_id) -> None:
+        self.require(agency_id, template_id)
+        self._bucket(agency_id).pop(template_id)
+
+    def list(self, agency_id, *, cursor=None, limit=50):
+        from app.models.task_template import TaskTemplate
+
+        rows = list(self._bucket(agency_id).values())
+        rows.sort(key=lambda r: r.get("createdAt") or server_now(), reverse=True)
+        items = [
+            TaskTemplate.from_record(_id_of(self._bucket(agency_id), r), r)
+            for r in rows[:limit]
+        ]
+        return items, None

@@ -155,7 +155,7 @@ export function TaskDetail({
           )}
 
           {/* status + assignee + priority — the core controls */}
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <Label htmlFor="td-status">Status</Label>
               <select
@@ -189,6 +189,21 @@ export function TaskDetail({
                     {u.displayName || u.email}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div>
+              <Label htmlFor="td-recurrence">Repeat</Label>
+              <select
+                id="td-recurrence"
+                className="mt-1 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                value={task.recurrence || "none"}
+                onChange={(e) => patch.mutate({ recurrence: e.target.value })}
+                disabled={patch.isPending}
+              >
+                <option value="none">Never</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
               </select>
             </div>
             <div>

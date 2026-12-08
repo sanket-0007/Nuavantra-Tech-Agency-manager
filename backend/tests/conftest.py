@@ -25,7 +25,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
-from app.api.v1.routers.tasks import get_board_repository, get_task_repository
+from app.api.v1.routers.tasks import (
+    get_board_repository,
+    get_task_repository,
+    get_template_repository,
+)
 from app.core.config import Settings
 from app.core.deps import (
     clear_context_cache,
@@ -48,6 +52,7 @@ from tests.fakes import (
     FakePlatformRepository,
     FakeServiceRepository,
     FakeTaskRepository,
+    FakeTaskTemplateRepository,
     FakeTokenVerifier,
     FakeUserRepository,
     make_agency_doc,
@@ -57,7 +62,7 @@ from tests.fakes import (
 
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
-                 clients=None, services=None, tasks=None, board=None):
+                 clients=None, services=None, tasks=None, board=None, templates=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -71,6 +76,7 @@ class TestEnv:
         self.services = services
         self.tasks = tasks
         self.board = board
+        self.templates = templates
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -129,6 +135,9 @@ def env() -> TestEnv:
     services = FakeServiceRepository()
     tasks = FakeTaskRepository()
     board = FakeBoardRepository()
+    templates = FakeTaskTemplateRepository()
+
+    app.dependency_overrides[get_template_repository] = lambda: templates
 
     app.dependency_overrides[get_task_repository] = lambda: tasks
     app.dependency_overrides[get_board_repository] = lambda: board
@@ -145,7 +154,7 @@ def env() -> TestEnv:
 
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
-                       clients, services, tasks, board)
+                       clients, services, tasks, board, templates)
     try:
         yield test_env
     finally:
