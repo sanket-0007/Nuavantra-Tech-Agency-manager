@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from app.core.cache import TTLCache
 from app.core.firebase import get_firestore_client
 from app.repositories.base import SCHEMA_VERSION, server_now
@@ -58,7 +60,7 @@ class PlatformRepository:
             self._db.collection("agencies")
             .document(agency_id)
             .collection("clients")
-            .where("isDeleted", "==", False)
+            .where(filter=FieldFilter("isDeleted", "==", False))
             .limit(500)
         )
         return sum(1 for _ in col.stream())

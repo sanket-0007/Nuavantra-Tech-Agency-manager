@@ -54,7 +54,13 @@ def fetch_page(
     )
     last_id = decode_cursor(cursor)
     if last_id:
-        snapshot = collection.document(last_id).get()
+        # `collection` may be a CollectionReference or a filtered Query — only the
+        # former has .document(); resolve the anchor snapshot accordingly.
+        if hasattr(collection, "document"):
+            ref = collection.document(last_id)
+        else:  # Query → underlying CollectionReference lives on _parent
+            ref = collection._parent.document(last_id)  # noqa: SLF001
+        snapshot = ref.get()
         if not snapshot.exists:
             raise AppError("INVALID_CURSOR", "Invalid pagination cursor.", 422)
         query = query.start_after(snapshot)

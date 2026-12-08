@@ -11,6 +11,7 @@ import firebase_admin
 from firebase_admin import App as FirebaseApp
 from firebase_admin import auth as fb_auth
 from firebase_admin import credentials, firestore
+from google.auth.credentials import AnonymousCredentials
 
 from app.core.config import get_settings
 from app.core.logging import get_logger, log_event
@@ -19,6 +20,19 @@ logger = get_logger("nuavantra.firebase")
 
 _lock = threading.Lock()
 _app: FirebaseApp | None = None
+
+
+class _EmulatorCredential(credentials.Base):
+    """firebase_admin-compatible credential that needs no secrets.
+
+    The Admin SDK validates that app credentials are ``credentials.Base`` and
+    resolves them eagerly (even with FIRESTORE_EMULATOR_HOST set), so we wrap
+    google-auth's AnonymousCredentials in the expected type. Never used outside
+    emulator mode — production paths use a service account or ADC.
+    """
+
+    def get_credential(self):  # noqa: D102 — firebase_admin interface
+        return AnonymousCredentials()
 
 
 def get_firebase_app() -> FirebaseApp:
@@ -33,8 +47,11 @@ def get_firebase_app() -> FirebaseApp:
         if settings.use_firebase_emulators:
             os.environ.setdefault("FIREBASE_AUTH_EMULATOR_HOST", "localhost:9099")
             os.environ.setdefault("FIRESTORE_EMULATOR_HOST", "localhost:8080")
+            # Anonymous credentials: firebase-admin resolves app credentials eagerly
+            # even against an emulator, and ADC does not exist locally/in CI.
             _app = firebase_admin.initialize_app(
-                options={"projectId": settings.firebase_project_id}
+                _EmulatorCredential(),
+                options={"projectId": settings.firebase_project_id},
             )
             log_event(logger, 20, "firebase_emulator_mode", project=settings.firebase_project_id)
         elif settings.firebase_service_account_json_base64:

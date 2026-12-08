@@ -21,8 +21,13 @@ test:
 	cd backend && .venv/bin/pytest -q
 	cd frontend && npm run test -- --run
 
+# Firestore rules tests — uses fireemu (no Java required locally)
 test-rules:
 	cd frontend && npm run test:rules
+
+# Repository integration tests against the Firestore emulator (no Java required)
+test-integration:
+	cd backend && ../frontend/node_modules/.bin/fireemu exec --firebase-json ../firebase/firebase.json --project nuavantra-test --only firestore -- .venv/bin/pytest -q -m integration
 
 dev:
 	@make -j2 dev-backend dev-frontend

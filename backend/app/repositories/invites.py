@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from app.core.errors import AppError
 from app.core.firebase import get_firestore_client
 from app.core.ids import validate_doc_id
@@ -55,9 +57,9 @@ class InviteRepository:
         limit: int = 25,
     ) -> tuple[list[dict[str, Any]], str | None]:
         validate_doc_id(agency_id, field="agencyId")
-        col = self._col().where("agencyId", "==", agency_id)
+        col = self._col().where(filter=FieldFilter("agencyId", "==", agency_id))
         if status:
-            col = col.where("status", "==", status)
+            col = col.where(filter=FieldFilter("status", "==", status))
         items, next_cursor = fetch_page(
             col, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)}
         )

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from app.core.firebase import get_firestore_client
 from app.core.ids import validate_doc_id
 from app.repositories.base import SCHEMA_VERSION, fetch_page, server_now
@@ -44,7 +46,7 @@ class UserRepository:
         self, agency_id: str, *, cursor: str | None = None, limit: int = 25
     ) -> tuple[list[dict[str, Any]], str | None]:
         validate_doc_id(agency_id, field="agencyId")
-        base = self._col().where("agencyId", "==", agency_id)
+        base = self._col().where(filter=FieldFilter("agencyId", "==", agency_id))
         items, next_cursor = fetch_page(
             base, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)}
         )
@@ -53,7 +55,7 @@ class UserRepository:
     def count_by_agency(self, agency_id: str) -> int:
         validate_doc_id(agency_id, field="agencyId")
         # Small agencies: bounded count via streamed query (free-plan aware: capped scan).
-        snaps = self._col().where("agencyId", "==", agency_id).limit(500).stream()
+        snaps = self._col().where(filter=FieldFilter("agencyId", "==", agency_id)).limit(500).stream()
         return sum(1 for _ in snaps)
 
     def touch_login(self, uid: str) -> None:

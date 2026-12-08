@@ -72,13 +72,43 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      # CI uses the OFFICIAL Java emulator (source of truth for rules semantics).
+      # Locally we use fireemu (no Java) — both run the exact same test suite.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - run: npm ci
-      - name: Run rules unit tests against Firestore emulator
-        run: npm run test:rules -- --run
+      - name: Run rules unit tests against official Firestore emulator
+        run: npx -y firebase-tools emulators:exec --only firestore --project nuavantra-test --config ../firebase/firebase.json "npm run test:rules:run"
+
+  backend-integration:
+    name: Repository integration tests (Firestore emulator)
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: backend }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install backend deps
+        run: pip install -r requirements-dev.txt
+      - name: Install fireemu (Java-free emulator binary, ships via npm)
+        working-directory: frontend
+        run: npm ci
+      - name: Run repository integration tests against Firestore emulator
+        run: >
+          ../frontend/node_modules/.bin/fireemu exec
+          --firebase-json ../firebase/firebase.json
+          --project nuavantra-test
+          --only firestore
+          -- pytest -q -m integration
 
   security-scans:
     name: Security scans

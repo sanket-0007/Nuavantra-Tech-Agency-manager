@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from app.core.errors import AppError
 from app.core.firebase import get_firestore_client
 from app.core.ids import new_doc_id, validate_doc_id
@@ -45,7 +47,7 @@ class AgencyRepository:
         self, *, cursor: str | None = None, limit: int = 25, status: str | None = None
     ) -> tuple[list[dict[str, Any]], str | None]:
         col = self._col()
-        query = col.where("status", "==", status) if status else col
+        query = col.where(filter=FieldFilter("status", "==", status)) if status else col
         items, next_cursor = fetch_page(
             query, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)}
         )

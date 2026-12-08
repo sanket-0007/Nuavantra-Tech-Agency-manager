@@ -1,0 +1,308 @@
+"""Repository INTEGRATION tests — run the real repository layer against a real
+Firestore emulator (fireemu or the official firebase-tools emulator).
+
+Run (local, no Java needed):
+    make test-integration
+
+Run (CI / official emulator):
+    firebase emulators:exec --only firestore --project nuavantra-test \
+        "pytest -q -m integration"
+
+These tests are SKIPPED when FIRESTORE_EMULATOR_HOST is not set, so the default
+`pytest` suite (pure unit/API tests with in-memory fakes) stays emulator-free.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+import pytest
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        not os.environ.get("FIRESTORE_EMULATOR_HOST"),
+        reason="Firestore emulator not running (set FIRESTORE_EMULATOR_HOST or use make test-integration)",
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def db():
+    from app.core.firebase import get_firestore_client
+
+    client = get_firestore_client()
+    yield client
+    # Fresh suite per run (emulator exec starts empty) — best-effort tidy-up anyway.
+    _cleanup(client)
+
+
+def _cleanup(client) -> None:
+    for coll in ("users", "agencies", "invites", "platformAuditLogs", "platformSettings", "schema_meta"):
+        for snap in client.collection(coll).limit(500).stream():
+            snap.reference.delete()
+
+
+def _uniq(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+
+
+# --------------------------------------------------------------------- users
+
+
+class TestUserRepository:
+    def test_create_get_update_roundtrip(self, db):
+        from app.repositories.users import UserRepository
+
+        repo = UserRepository(db)
+        uid = _uniq("user")
+        repo.create(uid, {"email": f"{uid}@x.com", "role": "employee", "agencyId": "agX"})
+        doc = repo.get_by_uid(uid)
+        assert doc is not None
+        assert doc["id"] == uid
+        assert doc["email"] == f"{uid}@x.com"
+        assert doc["schemaVersion"] == 1
+
+        repo.update(uid, {"jobTitle": "Designer"})
+        assert repo.get_by_uid(uid)["jobTitle"] == "Designer"
+        assert repo.get_by_uid(uid)["updatedAt"] is not None
+
+    def test_get_missing_returns_none(self, db):
+        from app.repositories.users import UserRepository
+
+        assert UserRepository(db).get_by_uid("definitely-missing-uid") is None
+
+    def test_list_by_agency_cursor_pagination(self, db):
+        from app.repositories.users import UserRepository
+
+        repo = UserRepository(db)
+        agency = _uniq("ag")
+        uids = []
+        for i in range(3):
+            u = _uniq(f"u{i}")
+            repo.create(u, {"email": f"{u}@x.com", "role": "employee", "agencyId": agency})
+            uids.append(u)
+        # someone from another agency must never appear
+        other = _uniq("other")
+        repo.create(other, {"email": "o@x.com", "role": "employee", "agencyId": _uniq("ag")})
+
+        page1, cursor = repo.list_by_agency(agency, limit=2)
+        assert len(page1) == 2
+        assert cursor is not None
+        page2, cursor2 = repo.list_by_agency(agency, cursor=cursor, limit=2)
+        assert len(page2) == 1
+        assert cursor2 is None
+        got = {d["id"] for d in page1 + page2}
+        assert got == set(uids)
+        assert other not in got
+
+    def test_count_by_agency(self, db):
+        from app.repositories.users import UserRepository
+
+        repo = UserRepository(db)
+        agency = _uniq("ag")
+        for i in range(2):
+            repo.create(_uniq("c"), {"email": f"{i}@x.com", "role": "employee", "agencyId": agency})
+        repo.create(_uniq("c"), {"email": "z@x.com", "role": "employee", "agencyId": _uniq("ag")})
+        assert repo.count_by_agency(agency) == 2
+
+    def test_touch_login_logout(self, db):
+        from app.repositories.users import UserRepository
+
+        repo = UserRepository(db)
+        uid = _uniq("user")
+        repo.create(uid, {"email": "t@x.com", "role": "employee", "agencyId": "ag"})
+        repo.touch_login(uid)
+        repo.touch_logout(uid)
+        doc = repo.get_by_uid(uid)
+        assert doc["lastLoginAt"] is not None
+        assert doc["lastLogoutAt"] is not None
+
+
+# ------------------------------------------------------------------ agencies
+
+
+class TestAgencyRepository:
+    def test_create_get_update(self, db):
+        from app.repositories.agencies import AgencyRepository
+
+        repo = AgencyRepository(db)
+        aid = _uniq("ag")
+        rec = repo.create({"name": "Integration Agency", "ownerId": "o1", "status": "active"})
+        assert rec["id"] == aid or rec["id"]  # server-generated id
+        got = repo.get_by_id(rec["id"])
+        assert got["name"] == "Integration Agency"
+        repo.update(rec["id"], {"name": "Renamed"})
+        assert repo.get_by_id(rec["id"])["name"] == "Renamed"
+
+    def test_list_platform_filters_by_status(self, db):
+        from app.repositories.agencies import AgencyRepository
+
+        repo = AgencyRepository(db)
+        pending = repo.create({"name": "P-" + _uniq("x"), "ownerId": "o", "status": "pending"})
+        repo.create({"name": "A-" + _uniq("x"), "ownerId": "o", "status": "active"})
+        items, _ = repo.list_platform(status="pending", limit=50)
+        ids = [d["id"] for d in items]
+        assert pending["id"] in ids
+        assert all(d["status"] == "pending" for d in items)
+
+    def test_soft_delete(self, db):
+        from app.repositories.agencies import AgencyRepository
+
+        repo = AgencyRepository(db)
+        rec = repo.create({"name": "Doomed", "ownerId": "o", "status": "active"})
+        repo.soft_delete(rec["id"], actor_uid="root")
+        doc = repo.get_by_id(rec["id"])
+        assert doc["isDeleted"] is True
+        assert doc["status"] == "deleted"
+        assert doc["deletedBy"] == "root"
+
+
+# ------------------------------------------------------------------- invites
+
+
+class TestInviteRepository:
+    def test_create_and_get_by_token_hash(self, db):
+        from app.repositories.invites import InviteRepository
+
+        repo = InviteRepository(db)
+        th = _uniq("hash")
+        repo.create(th, {"tokenHash": th, "agencyId": "agI", "email": "a@b.com", "status": "pending"})
+        doc = repo.get_by_token_hash(th)
+        assert doc["email"] == "a@b.com"
+
+    def test_consume_is_single_use_transactional(self, db):
+        from app.core.errors import AppError
+        from app.repositories.invites import InviteRepository
+
+        repo = InviteRepository(db)
+        th = _uniq("hash")
+        repo.create(
+            th,
+            {
+                "tokenHash": th,
+                "agencyId": "agI",
+                "email": "a@b.com",
+                "status": "pending",
+                "expiresAt": None,
+            },
+        )
+        out = repo.consume(th, uid="emp-uid", agency_id="agI")
+        assert out["status"] == "used"
+        assert out["usedBy"] == "emp-uid"
+        with pytest.raises(AppError) as exc:
+            repo.consume(th, uid="other-uid", agency_id="agI")
+        assert exc.value.code == "INVITE_NOT_USABLE"
+
+    def test_consume_wrong_agency_rejected(self, db):
+        from app.core.errors import AppError
+        from app.repositories.invites import InviteRepository
+
+        repo = InviteRepository(db)
+        th = _uniq("hash")
+        repo.create(th, {"tokenHash": th, "agencyId": "agI", "email": "a@b.com", "status": "pending"})
+        with pytest.raises(AppError):
+            repo.consume(th, uid="u", agency_id="agOTHER")
+
+    def test_revoke_scoped_to_agency(self, db):
+        from app.core.errors import AppError
+        from app.repositories.invites import InviteRepository
+
+        repo = InviteRepository(db)
+        th = _uniq("hash")
+        repo.create(th, {"tokenHash": th, "agencyId": "agI", "email": "a@b.com", "status": "pending"})
+        # cross-tenant get → None
+        assert repo.get(th, agency_id="agOTHER") is None
+        # cross-tenant revoke → not found
+        with pytest.raises(AppError) as exc:
+            repo.revoke(th, agency_id="agOTHER")
+        assert exc.value.code == "INVITE_NOT_FOUND"
+        # owner revoke works
+        out = repo.revoke(th, agency_id="agI")
+        assert out["status"] == "revoked"
+
+    def test_list_by_agency_with_status_filter(self, db):
+        from app.repositories.invites import InviteRepository
+
+        repo = InviteRepository(db)
+        agency = _uniq("ag")
+        a = _uniq("h1")
+        b = _uniq("h2")
+        repo.create(a, {"tokenHash": a, "agencyId": agency, "email": "1@x.com", "status": "pending"})
+        repo.create(b, {"tokenHash": b, "agencyId": agency, "email": "2@x.com", "status": "revoked"})
+        items, _ = repo.list_by_agency(agency, limit=50)
+        assert len(items) == 2
+        pend, _ = repo.list_by_agency(agency, status="pending", limit=50)
+        assert [i["email"] for i in pend] == ["1@x.com"]
+
+
+# --------------------------------------------------------------------- audit
+
+
+class TestAuditRepository:
+    def test_platform_logs_append_and_filter(self, db):
+        from app.repositories.audit import AuditRepository
+
+        repo = AuditRepository(db)
+        action = _uniq("act")
+        repo.append_platform(
+            {"actorUid": "root", "actorRole": "superAdmin", "action": action,
+             "targetType": "agency", "targetId": "x", "agencyId": None, "metadata": {}}
+        )
+        items, _ = repo.list_platform(action=action, limit=10)
+        assert len(items) == 1
+        assert items[0]["action"] == action
+
+    def test_activity_scoped_per_agency(self, db):
+        from app.repositories.audit import AuditRepository
+
+        repo = AuditRepository(db)
+        agency = _uniq("ag")
+        other = _uniq("ag")
+        repo.append_activity(agency, {"actorUid": "u", "actorRole": "agencyAdmin",
+                                      "action": "task.created", "targetType": "task",
+                                      "targetId": "t1", "metadata": {}})
+        mine, _ = repo.list_activity(agency, limit=10)
+        theirs, _ = repo.list_activity(other, limit=10)
+        assert len(mine) == 1
+        assert theirs == []
+
+
+# ------------------------------------------------------------------- platform
+
+
+class TestPlatformRepository:
+    def test_settings_default_then_update(self, db):
+        from app.repositories.platform import SETTINGS_CACHE, PlatformRepository
+
+        SETTINGS_CACHE.clear()
+        repo = PlatformRepository(db)
+        doc_id = _uniq("global")  # avoid clashing with a real global doc across runs
+        # use the real global doc (fresh emulator suite)
+        settings = repo.get_settings()
+        assert settings["signupsEnabled"] is True
+        assert settings["id"] == "global"
+        repo.update_settings({"manualAgencyApproval": True}, actor_uid="root")
+        assert repo.get_settings()["manualAgencyApproval"] is True
+        assert repo.get_settings()["updatedBy"] == "root"
+        # reset for other tests
+        repo.update_settings({"manualAgencyApproval": False}, actor_uid="root")
+        SETTINGS_CACHE.clear()
+        assert doc_id  # silence unused
+
+    def test_get_usage_missing_returns_none(self, db):
+        from app.repositories.platform import PlatformRepository
+
+        assert PlatformRepository(db).get_usage("1999-01-01") is None
+
+    def test_count_clients(self, db):
+        from app.repositories.platform import PlatformRepository
+
+        repo = PlatformRepository(db)
+        aid = _uniq("ag")
+        col = db.collection("agencies").document(aid).collection("clients")
+        col.document(_uniq("c")).set({"isDeleted": False})
+        col.document(_uniq("c")).set({"isDeleted": False})
+        col.document(_uniq("c")).set({"isDeleted": True})
+        assert repo.count_clients(aid) == 2

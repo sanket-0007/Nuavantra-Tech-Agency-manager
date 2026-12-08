@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from google.cloud.firestore_v1 import FieldFilter
+
 from app.core.firebase import get_firestore_client
 from app.core.ids import new_doc_id, validate_doc_id
 from app.repositories.base import SCHEMA_VERSION, fetch_page, server_now
@@ -45,7 +47,7 @@ class AuditRepository:
     ) -> tuple[list[dict[str, Any]], str | None]:
         col = self._db.collection("platformAuditLogs")
         if action:
-            col = col.where("action", "==", action)
+            col = col.where(filter=FieldFilter("action", "==", action))
         return fetch_page(col, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)})
 
     def list_activity(

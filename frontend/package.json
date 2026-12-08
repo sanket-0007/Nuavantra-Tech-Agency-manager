@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest",
-    "test:rules": "firebase emulators:exec --only firestore --project nuavantra-test --config ../firebase/firebase.json \"vitest run --config vitest.rules.config.ts\""
+    "test:rules:run": "vitest run --config vitest.rules.config.ts",
+    "test:rules": "fireemu exec --firebase-json ../firebase/firebase.json --project nuavantra-test --only firestore -- vitest run --config vitest.rules.config.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -40,6 +41,7 @@
     "eslint": "^9.17.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "eslint-plugin-react-refresh": "^0.4.16",
+    "fireemu": "^0.79.2",
     "globals": "^15.14.0",
     "jsdom": "^25.0.1",
     "postcss": "^8.4.49",

@@ -2,6 +2,9 @@
 testpaths = ["tests"]
 asyncio_mode = "auto"
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = [
+    "integration: requires a running Firestore emulator (FIRESTORE_EMULATOR_HOST)",
+]
 
 [tool.ruff]
 line-length = 100
