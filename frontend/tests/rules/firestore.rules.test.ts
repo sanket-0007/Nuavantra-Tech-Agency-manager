@@ -162,3 +162,51 @@ describe("notifications realtime read (allowed path #2)", () => {
     );
   });
 });
+
+// ---- Phase 3: approvals collection ------------------------------------------
+// Approvals are backend-only (Admin SDK), like clients/settings: NO browser
+// client — not even the owner — reads or writes them directly.
+
+describe("approvals: deny-by-default, backend-only", () => {
+  const APPROVAL = {
+    title: "Homepage v2",
+    clientId: "c1",
+    taskId: null,
+    channel: "email",
+    response: "pending",
+    feedback: "",
+    sentAt: "2026-12-01T00:00:00+00:00",
+    createdAt: "2026-12-01T00:00:00+00:00",
+    updatedAt: "2026-12-01T00:00:00+00:00",
+    schemaVersion: 1
+  };
+  const approvalPath = `agencies/${AGENCY_A}/approvals/ap1`;
+
+  it("anonymous cannot read or write approvals", async () => {
+    await assertFails(getDoc(doc(anonymous(), approvalPath)));
+    await assertFails(anonymous().doc(approvalPath).set(APPROVAL));
+  });
+
+  it("employee cannot read or write approvals", async () => {
+    await assertFails(getDoc(doc(employeeA(), approvalPath)));
+    await assertFails(employeeA().doc(approvalPath).set(APPROVAL));
+    await assertFails(employeeA().doc(approvalPath).update({ response: "approved" }));
+    await assertFails(employeeA().doc(approvalPath).delete());
+  });
+
+  it("agency owner cannot touch approvals from the browser either (backend only)", async () => {
+    await assertFails(getDoc(doc(ownerA(), approvalPath)));
+    await assertFails(ownerA().doc(approvalPath).set(APPROVAL));
+    await assertFails(ownerA().doc(approvalPath).update({ response: "approved" }));
+    await assertFails(ownerA().doc(approvalPath).delete());
+  });
+
+  it("owner of another agency cannot touch approvals", async () => {
+    await assertFails(getDoc(doc(ownerB(), approvalPath)));
+    await assertFails(ownerB().doc(approvalPath).set(APPROVAL));
+  });
+
+  it("superAdmin cannot read approvals directly either", async () => {
+    await assertFails(getDoc(doc(superAdmin(), approvalPath)));
+  });
+});

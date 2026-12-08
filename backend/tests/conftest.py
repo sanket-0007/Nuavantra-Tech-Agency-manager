@@ -24,6 +24,7 @@ os.environ.setdefault("RATE_LIMIT_AUTH_PER_MINUTE", "10")
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.routers.approvals import get_approval_repository
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
 from app.api.v1.routers.notifications import get_notification_repository
 from app.api.v1.routers.presence import get_presence_repository
@@ -46,6 +47,7 @@ from app.core.deps import (
 from app.main import create_app
 from tests.fakes import (
     FakeAgencyRepository,
+    FakeApprovalRepository,
     FakeAuditRepository,
     FakeBoardRepository,
     FakeClaimsManager,
@@ -67,7 +69,7 @@ from tests.fakes import (
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
                  clients=None, services=None, tasks=None, board=None, templates=None,
-                 presence=None, notifications=None):
+                 presence=None, notifications=None, approvals=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -84,6 +86,7 @@ class TestEnv:
         self.templates = templates
         self.presence = presence
         self.notifications = notifications
+        self.approvals = approvals
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -145,6 +148,9 @@ def env() -> TestEnv:
     templates = FakeTaskTemplateRepository()
     presence = FakePresenceRepository()
     notifications = FakeNotificationRepository()
+    approvals = FakeApprovalRepository()
+
+    app.dependency_overrides[get_approval_repository] = lambda: approvals
 
     app.dependency_overrides[get_template_repository] = lambda: templates
     app.dependency_overrides[get_presence_repository] = lambda: presence
@@ -165,7 +171,8 @@ def env() -> TestEnv:
 
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
-                       clients, services, tasks, board, templates, presence, notifications)
+                       clients, services, tasks, board, templates, presence, notifications,
+                       approvals)
     try:
         yield test_env
     finally:

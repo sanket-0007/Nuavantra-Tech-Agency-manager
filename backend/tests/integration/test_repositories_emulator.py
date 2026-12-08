@@ -653,3 +653,62 @@ class TestNotificationRepository:
 
         assert repo.mark_all_read(agency, "u1") == 1
         assert repo.unread_count(agency, "u1") == 0
+
+
+# ------------------------------------------------- approvals (Phase 3 batch 1)
+
+
+class TestApprovalRepository:
+    def test_crud_and_tenant_isolation(self, db):
+        from app.repositories.approvals import ApprovalRepository
+
+        repo = ApprovalRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        aid = _uniq("appr")
+        created = repo.create(
+            agency,
+            {"title": "Homepage v2", "clientId": "c1", "taskId": None,
+             "channel": "email", "sentAt": "2026-12-01T00:00:00+00:00",
+             "createdBy": "root"},
+            approval_id=aid,
+        )
+        assert created.response == "pending"
+        assert repo.get(other, aid) is None  # tenant isolation
+        # respond
+        repo.update(agency, aid, {"response": "approved", "feedback": "ok",
+                                  "respondedAt": "2026-12-04T00:00:00+00:00"})
+        got = repo.require(agency, aid)
+        assert got.turnaround_days == 3
+        # filter + stats
+        items, _ = repo.list(agency, response="approved")
+        assert [a.id for a in items] == [aid]
+        items2, _ = repo.list(agency, client_id="c1")
+        assert [a.id for a in items2] == [aid]
+        items3, _ = repo.list(agency, client_id="other")
+        assert items3 == []
+        stats = repo.stats(agency)
+        assert stats["total"] == 1
+        assert stats["byResponse"]["approved"] == 1
+        assert stats["avgTurnaroundDays"] == 3.0
+        # cross-agency stats empty
+        assert repo.stats(other)["total"] == 0
+        # delete
+        repo.delete(agency, aid)
+        assert repo.get(agency, aid) is None
+
+    def test_pending_days_waiting(self, db):
+        from app.repositories.approvals import ApprovalRepository
+
+        repo = ApprovalRepository(db)
+        agency = _uniq("ag")
+        aid = _uniq("appr")
+        repo.create(agency, {"title": "Old", "clientId": "c1", "taskId": None,
+                             "channel": "whatsapp", "sentAt": "2026-11-01T00:00:00+00:00",
+                             "createdBy": "root"}, approval_id=aid)
+        pending = repo.require(agency, aid)
+        assert pending.days_waiting >= 7  # sent Nov 1, now December
+        assert pending.turnaround_days is None
+        stats = repo.stats(agency)
+        assert stats["pendingCount"] == 1
+        assert stats["longestPendingDays"] >= 7
+        assert stats["pendingOver3Days"] == 1

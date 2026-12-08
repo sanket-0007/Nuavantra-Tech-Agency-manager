@@ -896,3 +896,99 @@ class FakeNotificationRepository:
                 rec["read"] = True
                 count += 1
         return count
+
+
+# ---- Phase 3: approvals -----------------------------------------------------
+
+
+class FakeApprovalRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, data, *, approval_id):
+        from app.models.approval import Approval
+
+        self._seq += 1
+        approval_id = approval_id or f"appr-{self._seq:04d}"
+        now = server_now()
+        record = {**data, "agencyId": agency_id,
+                  "response": data.get("response", "pending"),
+                  "feedback": data.get("feedback", ""),
+                  "respondedAt": data.get("respondedAt"),
+                  "createdAt": now, "updatedAt": now, "schemaVersion": 1}
+        self._bucket(agency_id)[approval_id] = record
+        return Approval.from_record(approval_id, record)
+
+    def get(self, agency_id, approval_id):
+        from app.models.approval import Approval
+
+        rec = self._bucket(agency_id).get(approval_id)
+        return Approval.from_record(approval_id, rec) if rec else None
+
+    def require(self, agency_id, approval_id):
+        found = self.get(agency_id, approval_id)
+        if found is None:
+            raise AppError("APPROVAL_NOT_FOUND", "Approval not found.", 404)
+        return found
+
+    def update(self, agency_id, approval_id, changes):
+        self.require(agency_id, approval_id)
+        self._bucket(agency_id)[approval_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, approval_id)
+
+    def delete(self, agency_id, approval_id) -> None:
+        self.require(agency_id, approval_id)
+        self._bucket(agency_id).pop(approval_id)
+
+    def list(self, agency_id, *, response=None, client_id=None, cursor=None, limit=25):
+        from app.models.approval import Approval
+
+        rows = list(self._bucket(agency_id).values())
+        if response:
+            rows = [r for r in rows if r.get("response") == response]
+        if client_id:
+            rows = [r for r in rows if r.get("clientId") == client_id]
+        rows.sort(key=lambda r: str(r.get("sentAt") or ""), reverse=True)
+        page = rows[:limit]
+        items = [Approval.from_record(_id_of(self._bucket(agency_id), r), r) for r in page]
+        next_cursor = None
+        if len(page) == limit and len(rows) > limit:
+            import base64
+
+            next_cursor = base64.urlsafe_b64encode(
+                _id_of(self._bucket(agency_id), page[-1]).encode()
+            ).decode()
+        return items, next_cursor
+
+    def stats(self, agency_id):
+        from app.models.approval import RESPONDED
+
+        rows = list(self._bucket(agency_id).values())
+        by_response = {"pending": 0, "approved": 0, "changes_requested": 0, "no_response": 0}
+        turnarounds: list[int] = []
+        pending_waiting: list[int] = []
+        for rec in rows:
+            from app.models.approval import Approval
+
+            a = Approval.from_record("x", rec)
+            by_response[a.response] = by_response.get(a.response, 0) + 1
+            if a.response in RESPONDED:
+                ta = a.turnaround_days
+                if ta is not None:
+                    turnarounds.append(ta)
+            elif a.response == "pending":
+                pending_waiting.append(a.days_waiting)
+        return {
+            "total": len(rows),
+            "byResponse": by_response,
+            "avgTurnaroundDays": round(sum(turnarounds) / len(turnarounds), 1)
+            if turnarounds else None,
+            "maxTurnaroundDays": max(turnarounds) if turnarounds else None,
+            "pendingCount": by_response["pending"],
+            "longestPendingDays": max(pending_waiting) if pending_waiting else 0,
+            "pendingOver3Days": sum(1 for d in pending_waiting if d > 3),
+        }

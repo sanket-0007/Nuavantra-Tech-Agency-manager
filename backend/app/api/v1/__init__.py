@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from app.api.v1.routers import (
     agencies,
+    approvals,
     auth,
     clients,
     employees,
@@ -24,6 +25,7 @@ api_router.include_router(invites.router)
 api_router.include_router(employees.router)
 api_router.include_router(clients.router)
 api_router.include_router(tasks.router)
+api_router.include_router(approvals.router)
 api_router.include_router(presence.router)
 api_router.include_router(notifications.router)
 api_router.include_router(agencies.router)

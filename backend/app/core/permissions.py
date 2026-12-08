@@ -17,6 +17,7 @@ class Permission(StrEnum):
     SERVICES_WRITE = "services:write"
     TASKS_READ = "tasks:read"
     TASKS_WRITE = "tasks:write"
+    APPROVALS_READ = "approvals:read"
     APPROVALS_WRITE = "approvals:write"
     METRICS_READ = "metrics:read"
     METRICS_WRITE = "metrics:write"
