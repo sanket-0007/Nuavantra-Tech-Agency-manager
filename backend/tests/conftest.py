@@ -29,6 +29,7 @@ from app.api.v1.routers.clients import get_client_repository, get_service_reposi
 from app.api.v1.routers.metrics import get_metric_repository
 from app.api.v1.routers.notifications import get_notification_repository
 from app.api.v1.routers.presence import get_presence_repository
+from app.api.v1.routers.reporting import get_daily_report_repository, get_time_entry_repository
 from app.api.v1.routers.tasks import (
     get_board_repository,
     get_task_repository,
@@ -53,6 +54,7 @@ from tests.fakes import (
     FakeBoardRepository,
     FakeClaimsManager,
     FakeClientRepository,
+    FakeDailyReportRepository,
     FakeInviteRepository,
     FakeMetricRepository,
     FakeNotificationRepository,
@@ -61,6 +63,7 @@ from tests.fakes import (
     FakeServiceRepository,
     FakeTaskRepository,
     FakeTaskTemplateRepository,
+    FakeTimeEntryRepository,
     FakeTokenVerifier,
     FakeUserRepository,
     make_agency_doc,
@@ -71,7 +74,7 @@ from tests.fakes import (
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
                  clients=None, services=None, tasks=None, board=None, templates=None,
-                 presence=None, notifications=None, approvals=None, metrics=None):
+                 presence=None, notifications=None, approvals=None, metrics=None, reports=None, time_entries=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -90,6 +93,8 @@ class TestEnv:
         self.notifications = notifications
         self.approvals = approvals
         self.metrics = metrics
+        self.reports = reports
+        self.time_entries = time_entries
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -153,7 +158,11 @@ def env() -> TestEnv:
     notifications = FakeNotificationRepository()
     approvals = FakeApprovalRepository()
     metrics = FakeMetricRepository()
+    reports = FakeDailyReportRepository()
+    time_entries = FakeTimeEntryRepository()
     app.dependency_overrides[get_metric_repository] = lambda: metrics
+    app.dependency_overrides[get_daily_report_repository] = lambda: reports
+    app.dependency_overrides[get_time_entry_repository] = lambda: time_entries
 
     app.dependency_overrides[get_approval_repository] = lambda: approvals
 
@@ -177,7 +186,8 @@ def env() -> TestEnv:
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
                        clients, services, tasks, board, templates, presence, notifications,
-                       approvals, metrics)
+                       approvals, metrics,
+                       reports, time_entries)
     try:
         yield test_env
     finally:

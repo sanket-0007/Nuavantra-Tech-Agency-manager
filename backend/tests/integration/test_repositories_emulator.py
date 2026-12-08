@@ -809,7 +809,6 @@ class TestClientLiveLinks:
         repo.create(agency, {"name": "Acme", "nameLower": "acme", "status": "active"},
                     client_id=cid)
         # append two links
-        c = repo.require(agency, cid)
         repo.update(agency, cid, {"liveLinks": [
             {"id": "l1", "label": "GA4", "url": "https://analytics.google.com",
              "kind": "ga4", "addedBy": "root", "addedAt": "2026-12-08T00:00:00+00:00"},
@@ -831,3 +830,72 @@ class TestClientLiveLinks:
         repo.create(agency, {"name": "Bare", "nameLower": "bare", "status": "active"},
                     client_id=cid2)
         assert repo.require(agency, cid2).live_links == []
+
+
+# ------------------------------------- daily reports + time (Phase 3 batch 5)
+
+
+class TestDailyReportRepository:
+    def test_crud_filters_and_tenant_isolation(self, db):
+        from app.repositories.reporting import DailyReportRepository
+
+        repo = DailyReportRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        rid = _uniq("rpt")
+        created = repo.create(
+            agency, author_uid="emp-1", date="2026-12-08",
+            content="Shipped it", client_id="c1", report_id=rid,
+        )
+        assert created.content == "Shipped it"
+        assert created.status == "awaiting_review"
+        # author + date filters
+        items, _ = repo.list_reports(agency, author_uid="emp-1")
+        assert [r.id for r in items] == [rid]
+        items2, _ = repo.list_reports(agency, author_uid="emp-2")
+        assert items2 == []
+        items3, _ = repo.list_reports(agency, date="2026-12-08")
+        assert len(items3) == 1
+        items4, _ = repo.list_reports(agency, client_id="c1")
+        assert len(items4) == 1
+        # tenant isolation
+        assert repo.get(other, rid) is None
+        assert repo.list_reports(other)[0] == []
+        # review
+        repo.update(agency, rid, {"reviewComment": "nice", "reviewedBy": "root",
+                                  "reviewedAt": "2026-12-08T18:00:00+00:00"})
+        got = repo.require(agency, rid)
+        assert got.status == "reviewed"
+        assert got.review_comment == "nice"
+        # update content
+        repo.update(agency, rid, {"content": "Shipped it + polish"})
+        assert repo.require(agency, rid).content == "Shipped it + polish"
+
+
+class TestTimeEntryRepository:
+    def test_crud_filters_totals_isolation(self, db):
+        from app.repositories.reporting import TimeEntryRepository
+
+        repo = TimeEntryRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        e1 = repo.create(agency, uid="emp-1", date="2026-12-07", hours=2.5, note="a")
+        e2 = repo.create(agency, uid="emp-1", date="2026-12-08", hours=4.0, note="b")
+        repo.create(agency, uid="emp-2", date="2026-12-08", hours=1.0, note="c")
+
+        # scoped lists
+        mine, _ = repo.list_entries(agency, uid="emp-1")
+        assert {e.id for e in mine} == {e1.id, e2.id}
+        day, _ = repo.list_entries(agency, uid="emp-1", date_from="2026-12-08",
+                                   date_to="2026-12-08")
+        assert [e.id for e in day] == [e2.id]
+        # totals
+        assert repo.total_hours(agency, uid="emp-1") == 6.5
+        assert repo.total_hours(agency, date_from="2026-12-08") == 5.0
+        assert repo.total_hours(other) == 0
+        # update + delete
+        repo.update(agency, e1.id, {"hours": 3.0})
+        assert repo.require(agency, e1.id).hours == 3.0
+        assert repo.total_hours(agency, uid="emp-1") == 7.0
+        repo.delete(agency, e1.id)
+        assert repo.get(agency, e1.id) is None
+        # tenant isolation
+        assert repo.get(other, e2.id) is None

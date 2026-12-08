@@ -252,3 +252,67 @@ describe("metrics: deny-by-default, backend-only", () => {
     await assertFails(getDoc(doc(superAdmin(), metricPath)));
   });
 });
+
+// ---- Phase 3: daily reports + time entries ----------------------------------
+// Both are backend-only (Admin SDK): even the author's browser never reads or
+// writes them directly — everything flows through the FastAPI author checks.
+
+describe("dailyReports: deny-by-default, backend-only", () => {
+  const REPORT = {
+    authorUid: "user1",
+    date: "2026-12-08",
+    content: "Shipped the landing page",
+    clientId: null,
+    reviewComment: "",
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: "2026-12-08T18:00:00+00:00",
+    updatedAt: "2026-12-08T18:00:00+00:00",
+    schemaVersion: 1
+  };
+  const path = `agencies/${AGENCY_A}/dailyReports/r1`;
+
+  it("author employee cannot touch their own report directly", async () => {
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(employeeA().doc(path).set(REPORT));
+    await assertFails(employeeA().doc(path).update({ content: "edited" }));
+    await assertFails(employeeA().doc(path).delete());
+  });
+
+  it("owner, other agency and anonymous are all denied", async () => {
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(ownerA().doc(path).set(REPORT));
+    await assertFails(getDoc(doc(ownerB(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+    await assertFails(anonymous().doc(path).set(REPORT));
+  });
+});
+
+describe("timeEntries: deny-by-default, backend-only", () => {
+  const ENTRY = {
+    uid: "user1",
+    date: "2026-12-08",
+    hours: 2.5,
+    note: "Kanban polish",
+    clientId: null,
+    taskId: null,
+    createdAt: "2026-12-08T18:00:00+00:00",
+    updatedAt: "2026-12-08T18:00:00+00:00",
+    schemaVersion: 1
+  };
+  const path = `agencies/${AGENCY_A}/timeEntries/t1`;
+
+  it("employee cannot log or read time directly", async () => {
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(employeeA().doc(path).set(ENTRY));
+    await assertFails(employeeA().doc(path).update({ hours: 99 }));
+    await assertFails(employeeA().doc(path).delete());
+  });
+
+  it("owner, other agency and anonymous are all denied", async () => {
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(ownerA().doc(path).set(ENTRY));
+    await assertFails(getDoc(doc(ownerB(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+  });
+});

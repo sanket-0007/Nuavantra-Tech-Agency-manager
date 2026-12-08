@@ -1134,3 +1134,133 @@ class FakeMetricRepository:
             "monthOverMonth": mom,
             "rowsScanned": len(items),
         }
+
+
+# ---- Phase 3: daily reports + time entries ----------------------------------
+
+
+class FakeDailyReportRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, *, author_uid, date, content, client_id=None,
+               report_id=None):
+        from app.models.reporting import DailyReport
+
+        self._seq += 1
+        report_id = report_id or f"rpt-{self._seq:05d}"
+        now = server_now()
+        record = {
+            "agencyId": agency_id, "authorUid": author_uid, "date": date,
+            "content": content, "clientId": client_id,
+            "reviewComment": "", "reviewedBy": None, "reviewedAt": None,
+            "createdAt": now, "updatedAt": now, "schemaVersion": 1,
+        }
+        self._bucket(agency_id)[report_id] = record
+        return DailyReport.from_record(report_id, record)
+
+    def get(self, agency_id, report_id):
+        from app.models.reporting import DailyReport
+
+        rec = self._bucket(agency_id).get(report_id)
+        return DailyReport.from_record(report_id, rec) if rec else None
+
+    def require(self, agency_id, report_id):
+        found = self.get(agency_id, report_id)
+        if found is None:
+            raise AppError("REPORT_NOT_FOUND", "Daily report not found.", 404)
+        return found
+
+    def update(self, agency_id, report_id, changes):
+        self.require(agency_id, report_id)
+        self._bucket(agency_id)[report_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, report_id)
+
+    def list_reports(self, agency_id, *, author_uid=None, date=None,
+                     client_id=None, cursor=None, limit=25):
+        from app.models.reporting import DailyReport
+
+        rows = list(self._bucket(agency_id).values())
+        if author_uid:
+            rows = [r for r in rows if r.get("authorUid") == author_uid]
+        if date:
+            rows = [r for r in rows if r.get("date") == date]
+        if client_id:
+            rows = [r for r in rows if r.get("clientId") == client_id]
+        rows.sort(key=lambda r: str(r.get("date", "")), reverse=True)
+        items = [DailyReport.from_record(_id_of(self._bucket(agency_id), r), r)
+                 for r in rows[:limit]]
+        return items, None
+
+
+class FakeTimeEntryRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, *, uid, date, hours, note="", client_id=None,
+               task_id=None, entry_id=None):
+        from app.models.reporting import TimeEntry
+
+        self._seq += 1
+        entry_id = entry_id or f"ent-{self._seq:05d}"
+        now = server_now()
+        record = {
+            "agencyId": agency_id, "uid": uid, "date": date, "hours": hours,
+            "note": note, "clientId": client_id, "taskId": task_id,
+            "createdAt": now, "updatedAt": now, "schemaVersion": 1,
+        }
+        self._bucket(agency_id)[entry_id] = record
+        return TimeEntry.from_record(entry_id, record)
+
+    def get(self, agency_id, entry_id):
+        from app.models.reporting import TimeEntry
+
+        rec = self._bucket(agency_id).get(entry_id)
+        return TimeEntry.from_record(entry_id, rec) if rec else None
+
+    def require(self, agency_id, entry_id):
+        found = self.get(agency_id, entry_id)
+        if found is None:
+            raise AppError("TIME_ENTRY_NOT_FOUND", "Time entry not found.", 404)
+        return found
+
+    def update(self, agency_id, entry_id, changes):
+        self.require(agency_id, entry_id)
+        self._bucket(agency_id)[entry_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, entry_id)
+
+    def delete(self, agency_id, entry_id) -> None:
+        self.require(agency_id, entry_id)
+        self._bucket(agency_id).pop(entry_id)
+
+    def list_entries(self, agency_id, *, uid=None, date_from=None, date_to=None,
+                     client_id=None, cursor=None, limit=50):
+        from app.models.reporting import TimeEntry
+
+        rows = list(self._bucket(agency_id).values())
+        if uid:
+            rows = [r for r in rows if r.get("uid") == uid]
+        if client_id:
+            rows = [r for r in rows if r.get("clientId") == client_id]
+        if date_from:
+            rows = [r for r in rows if str(r.get("date", "")) >= date_from]
+        if date_to:
+            rows = [r for r in rows if str(r.get("date", "")) <= date_to]
+        rows.sort(key=lambda r: (str(r.get("date", "")), str(r.get("createdAt", ""))),
+                  reverse=True)
+        items = [TimeEntry.from_record(_id_of(self._bucket(agency_id), r), r)
+                 for r in rows[:limit]]
+        return items, None
+
+    def total_hours(self, agency_id, *, uid=None, date_from=None, date_to=None):
+        items, _ = self.list_entries(agency_id, uid=uid, date_from=date_from,
+                                     date_to=date_to, limit=500)
+        return round(sum(e.hours for e in items), 2)
