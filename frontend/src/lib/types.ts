@@ -184,3 +184,36 @@ export interface KanbanBoardData {
   columns: Record<string, Task[]>;
   total: number;
 }
+
+export type ApprovalChannel = "email" | "whatsapp" | "slack" | "meeting" | "other";
+export type ApprovalResponse =
+  | "pending"
+  | "approved"
+  | "changes_requested"
+  | "no_response";
+
+export interface Approval {
+  id: string;
+  taskId: string | null;
+  clientId: string;
+  title: string;
+  channel: ApprovalChannel;
+  response: ApprovalResponse;
+  feedback: string;
+  sentAt: string | null;
+  respondedAt: string | null;
+  createdBy: string;
+  createdAt: string | null;
+  daysWaiting: number;
+  turnaroundDays: number | null;
+}
+
+export interface ApprovalStats {
+  total: number;
+  byResponse: Record<string, number>;
+  avgTurnaroundDays: number | null;
+  maxTurnaroundDays: number | null;
+  pendingCount: number;
+  longestPendingDays: number;
+  pendingOver3Days: number;
+}
