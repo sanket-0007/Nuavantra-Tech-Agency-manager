@@ -111,6 +111,32 @@ CI (`.github/workflows/ci.yml`) runs lint, type-check, unit/API tests, the rules
 - **Notifications** — recipient inbox + unread badge; assignment/comment triggers (realtime, rules path 2)
 - **Mobile** — employee bottom tab bar, 56px touch targets, safe-area aware
 
+### Phase 3 feature surface
+
+- **Approvals tracker** — log what went to clients (date + channel), record
+  Approved / Changes Requested / No response with feedback, days-waiting and
+  turnaround stats, one-click copy-reminder; **on Client Approved the linked
+  task auto-moves to "Approved - Ready to Finalize" and the assignee is
+  notified**. Owner-only (`approvals:read` / `approvals:write`).
+- **Performance metrics** — manual entry + CSV import for ad / web / SEO /
+  social rows; server-calculated CTR, CPC, CPM, CPL, ROAS; trend, month-over-
+  month and platform-comparison charts; CSV export. CSV import: column mapping,
+  dry-run preview, line-by-line validation, 2 MB / 1 000-row caps, row-hash
+  duplicate protection, per-import batch undo, formula-injection guards on both
+  import and export. Employees are scoped to `assignedClientIds`.
+  Pluggable connector interface (`app/services/connectors.py`) — no paid APIs.
+- **Live Links** — per client: Meta Ads, Google Ads, GA4, Search Console,
+  PageSpeed, socials, Drive / Canva / Figma. Server-enforced https-only
+  (`javascript:` / `data:` / http / credentials rejected), "Open Live Data"
+  buttons open with `rel="noopener noreferrer"`.
+- **Daily reports** — employees create/edit their own (one per day); owner
+  reviews with a comment and the author gets a notification.
+- **Time entries** — employees log and edit their own hours (≤ 24/day),
+  owners see the team's entries + totals.
+- **Employee mobile screens** — Reports and Metrics tabs in the bottom bar;
+  phone-size forms, CSV import usable on mobile (file picker → preview →
+  commit → undo).
+
 ## 4. Deployment (never without explicit approval)
 
 | Layer    | Where          | Notes                                                                 |
