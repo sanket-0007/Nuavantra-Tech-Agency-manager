@@ -304,3 +304,29 @@ export interface CsvImportResult {
   mapping?: Record<string, string>;
   rowCount?: number;
 }
+
+export interface DailyReport {
+  id: string;
+  authorUid: string;
+  date: string;
+  content: string;
+  clientId: string | null;
+  reviewComment: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  status: "awaiting_review" | "reviewed";
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface TimeEntry {
+  id: string;
+  uid: string;
+  date: string;
+  hours: number;
+  note: string;
+  clientId: string | null;
+  taskId: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}

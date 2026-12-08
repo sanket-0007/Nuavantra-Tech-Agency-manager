@@ -26,13 +26,11 @@ const SECTIONS: NavSection[] = [
   { to: ROUTES.adminTasks, label: "Tasks", icon: KanbanSquare },
   { to: ROUTES.adminEmployees, label: "Team", icon: UsersRound },
   { to: ROUTES.adminApprovals, label: "Approvals", icon: ClipboardCheck },
-  { to: ROUTES.adminMetrics, label: "Metrics", icon: BarChart3 }
+  { to: ROUTES.adminMetrics, label: "Metrics", icon: BarChart3 },
+  { to: ROUTES.adminReports, label: "Reports", icon: FileText }
 ] as const;
 
-const SOON = [
-  { label: "Reports", icon: FileText },
-  { label: "Settings", icon: Settings }
-] as const;
+const SOON = [{ label: "Settings", icon: Settings }] as const;
 
 /** Horizontal section nav for the agency admin area (mobile friendly). */
 export function AdminNav() {

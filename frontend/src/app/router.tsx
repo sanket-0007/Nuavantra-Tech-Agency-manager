@@ -20,6 +20,8 @@ const AdminTasksPage = lazy(() => import("@/features/tasks/AdminTasksPage"));
 const EmployeesPage = lazy(() => import("@/features/admin/EmployeesPage"));
 const ApprovalsPage = lazy(() => import("@/features/admin/ApprovalsPage"));
 const MetricsPage = lazy(() => import("@/features/admin/MetricsPage"));
+const AdminReportsPage = lazy(() => import("@/features/admin/AdminReportsPage"));
+const EmployeeReportsPage = lazy(() => import("@/features/employee/EmployeeReportsPage"));
 const EmployeeTasksPage = lazy(() => import("@/features/tasks/EmployeeTasksPage"));
 const EmployeeHome = lazy(() => import("@/features/employee/EmployeeHome"));
 const SuperAdminHome = lazy(() => import("@/features/superadmin/SuperAdminHome"));
@@ -105,6 +107,22 @@ export function AppRouter() {
               element={
                 <RequireRole role="agencyAdmin">
                   <EmployeesPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.adminReports}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <AdminReportsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.employeeReports}
+              element={
+                <RequireRole role="employee">
+                  <EmployeeReportsPage />
                 </RequireRole>
               }
             />
