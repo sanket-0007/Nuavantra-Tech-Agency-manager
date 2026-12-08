@@ -398,3 +398,144 @@ class TestServiceRepository:
         # inactive (not deleted) still lists without status filter
         repo2_items, _ = repo.list(agency)
         assert repo2_items == []
+
+
+# ------------------------------------------- tasks & board (Phase 2 batch C)
+
+
+class TestBoardRepository:
+    def test_default_then_persist_custom(self, db):
+        from app.repositories.tasks import BoardRepository
+
+        repo = BoardRepository(db)
+        agency = _uniq("ag")
+        board = repo.get(agency)
+        assert [s["key"] for s in board.statuses] == ["todo", "in_progress", "review", "done"]
+        # default is NOT persisted until saved
+        board.statuses.append({"key": "blocked", "label": "Blocked", "color": "red",
+                               "position": 4, "system": False})
+        repo.save(agency, board)
+        again = repo.get(agency)
+        assert "blocked" in [s["key"] for s in again.statuses]
+        assert again.updated_at is not None
+
+
+class TestTaskRepository:
+    def test_create_get_move_versioning(self, db):
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency = _uniq("ag")
+        tid = _uniq("t")
+        created = repo.create(
+            agency,
+            {"title": "Ship it", "statusKey": "todo", "priority": "high", "labels": [],
+             "clientId": None, "serviceId": None, "assigneeUid": None, "dueDate": None,
+             "description": "", "createdBy": "root", "recurrence": None},
+            task_id=tid,
+        )
+        assert created.version == 1
+        moved = repo.move(agency, tid, status_key="in_progress", position=10.5,
+                          actor_uid="root")
+        assert moved.status_key == "in_progress"
+        assert moved.version == 2
+        assert len(moved.versions) == 1
+        done = repo.move(agency, tid, status_key="done", position=20, actor_uid="root")
+        assert done.completed_at is not None
+        # optimistic concurrency
+        from app.core.errors import AppError
+
+        with pytest.raises(AppError) as exc:
+            repo.move(agency, tid, status_key="todo", position=1, actor_uid="root",
+                      expected_version=1)
+        assert exc.value.code == "VERSION_CONFLICT"
+
+    def test_board_orders_by_position_and_isolates_tenants(self, db):
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        for i, pos in enumerate([300, 100, 200]):
+            repo.create(agency,
+                        {"title": f"T{i}", "statusKey": "todo", "priority": "medium",
+                         "labels": [], "clientId": None, "serviceId": None,
+                         "assigneeUid": None, "dueDate": None, "description": "",
+                         "createdBy": "root", "recurrence": None, "position": float(pos)},
+                        task_id=_uniq("t"))
+        board = repo.board(agency)
+        assert [t.title for t in board] == ["T1", "T2", "T0"]
+        assert repo.board(other) == []
+
+    def test_list_filters_and_assign(self, db):
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency = _uniq("ag")
+        other_agency = _uniq("ag")
+        a, b = _uniq("u1"), _uniq("u2")
+        t1 = repo.create(agency, {"title": "A", "statusKey": "todo", "priority": "medium",
+                                  "labels": [], "clientId": "c1", "serviceId": None,
+                                  "assigneeUid": a, "dueDate": None, "description": "",
+                                  "createdBy": "root", "recurrence": None},
+                         task_id=_uniq("t")).id
+        repo.create(agency, {"title": "B", "statusKey": "in_progress", "priority": "medium",
+                             "labels": [], "clientId": None, "serviceId": None,
+                             "assigneeUid": b, "dueDate": None, "description": "",
+                             "createdBy": "root", "recurrence": None},
+                    task_id=_uniq("t"))
+        # cross-tenant task id must be invisible
+        foreign = repo.create(other_agency, {"title": "F", "statusKey": "todo",
+                                             "priority": "low", "labels": [], "clientId": None,
+                                             "serviceId": None, "assigneeUid": None,
+                                             "dueDate": None, "description": "",
+                                             "createdBy": "root", "recurrence": None},
+                              task_id=_uniq("t")).id
+        assert repo.get(agency, foreign) is None
+
+        by_assignee, _ = repo.list_tasks(agency, assignee=a)
+        assert [t.id for t in by_assignee] == [t1]
+        by_status, _ = repo.list_tasks(agency, status="in_progress")
+        assert [t.title for t in by_status] == ["B"]
+        by_client, _ = repo.list_tasks(agency, client_id="c1")
+        assert [t.id for t in by_client] == [t1]
+
+        updated = repo.assign(agency, t1, assignee_uid=b, actor_uid="root")
+        assert updated.assignee_uid == b
+        assert repo.count_by_assignee(agency, b) == 2
+        assert repo.count_by_assignee(agency, a) == 0
+
+    def test_comments_and_checklist(self, db):
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency = _uniq("ag")
+        tid = _uniq("t")
+        repo.create(agency, {"title": "C", "statusKey": "todo", "priority": "medium",
+                             "labels": [], "clientId": None, "serviceId": None,
+                             "assigneeUid": None, "dueDate": None, "description": "",
+                             "createdBy": "root", "recurrence": None}, task_id=tid)
+        comment = repo.add_comment(agency, tid, author_uid="u1", author_name="Ada",
+                                   body="hello")
+        assert repo.list_comments(agency, tid)[0].id == comment.id
+        repo.delete_comment(agency, tid, comment.id)
+        assert repo.list_comments(agency, tid) == []
+
+        task = repo.set_checklist(agency, tid, [
+            {"text": "one", "done": False}, {"text": "two", "done": True}, {"text": " "},
+        ], actor_uid="u1")
+        assert len(task.checklist) == 2
+        assert sum(1 for c in task.checklist if c.done) == 1
+
+    def test_soft_delete_hides_from_board(self, db):
+        from app.repositories.tasks import TaskRepository
+
+        repo = TaskRepository(db)
+        agency = _uniq("ag")
+        tid = _uniq("t")
+        repo.create(agency, {"title": "D", "statusKey": "todo", "priority": "medium",
+                             "labels": [], "clientId": None, "serviceId": None,
+                             "assigneeUid": None, "dueDate": None, "description": "",
+                             "createdBy": "root", "recurrence": None}, task_id=tid)
+        repo.soft_delete(agency, tid)
+        assert repo.board(agency) == []
+        assert repo.require(agency, tid).is_deleted is True

@@ -21,11 +21,11 @@ interface NavSection {
 const SECTIONS: NavSection[] = [
   { to: ROUTES.admin, label: "Overview", icon: LayoutDashboard, end: true },
   { to: ROUTES.adminClients, label: "Clients", icon: Users },
-  { to: ROUTES.adminServices, label: "Services", icon: Package }
+  { to: ROUTES.adminServices, label: "Services", icon: Package },
+  { to: ROUTES.adminTasks, label: "Tasks", icon: KanbanSquare }
 ] as const;
 
 const SOON = [
-  { label: "Tasks & Kanban", icon: KanbanSquare },
   { label: "Approvals", icon: ClipboardCheck },
   { label: "Metrics", icon: BarChart3 },
   { label: "Reports", icon: FileText },

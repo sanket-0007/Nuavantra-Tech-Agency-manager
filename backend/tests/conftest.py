@@ -25,6 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
+from app.api.v1.routers.tasks import get_board_repository, get_task_repository
 from app.core.config import Settings
 from app.core.deps import (
     clear_context_cache,
@@ -40,11 +41,13 @@ from app.main import create_app
 from tests.fakes import (
     FakeAgencyRepository,
     FakeAuditRepository,
+    FakeBoardRepository,
     FakeClaimsManager,
     FakeClientRepository,
     FakeInviteRepository,
     FakePlatformRepository,
     FakeServiceRepository,
+    FakeTaskRepository,
     FakeTokenVerifier,
     FakeUserRepository,
     make_agency_doc,
@@ -54,7 +57,7 @@ from tests.fakes import (
 
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
-                 clients=None, services=None):
+                 clients=None, services=None, tasks=None, board=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -66,6 +69,8 @@ class TestEnv:
         self.platform = platform
         self.clients = clients
         self.services = services
+        self.tasks = tasks
+        self.board = board
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -122,7 +127,11 @@ def env() -> TestEnv:
     platform = FakePlatformRepository()
     clients = FakeClientRepository()
     services = FakeServiceRepository()
+    tasks = FakeTaskRepository()
+    board = FakeBoardRepository()
 
+    app.dependency_overrides[get_task_repository] = lambda: tasks
+    app.dependency_overrides[get_board_repository] = lambda: board
     app.dependency_overrides[get_client_repository] = lambda: clients
     app.dependency_overrides[get_service_repository] = lambda: services
     app.dependency_overrides[get_user_repository] = lambda: users
@@ -136,7 +145,7 @@ def env() -> TestEnv:
 
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
-                       clients, services)
+                       clients, services, tasks, board)
     try:
         yield test_env
     finally:

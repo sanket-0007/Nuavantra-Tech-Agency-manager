@@ -582,3 +582,193 @@ class FakeServiceRepository:
         page = rows[:limit]
         items = [Service.from_record(_id_of(self._bucket(agency_id), r), r) for r in page]
         return items, None
+
+
+# ---- Phase 2: tasks & kanban board -----------------------------------------
+
+
+class FakeBoardRepository:
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, Any]] = {}
+
+    def get(self, agency_id: str):
+        from app.models.task import BoardConfig
+
+        rec = self.store.get(agency_id)
+        if rec is None:
+            return BoardConfig.default(agency_id)
+        return BoardConfig.from_record(agency_id, rec)
+
+    def save(self, agency_id: str, board) -> None:
+        board.updated_at = server_now()
+        self.store[agency_id] = board.to_record()
+        return board
+
+
+class FakeTaskRepository:
+    """In-memory TaskRepository mirroring versioning/move/comment semantics."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def _next_id(self) -> str:
+        self._seq += 1
+        return f"task-{self._seq:04d}"
+
+    def create(self, agency_id: str, data: dict[str, Any], *, task_id: str | None = None):
+        from app.models.task import Task
+
+        task_id = task_id or self._next_id()
+        now = server_now()
+        record = {
+            **data,
+            "agencyId": agency_id,
+            "position": float(data.get("position") or 1_000_000 + self._seq),
+            "versions": [],
+            "version": 1,
+            "createdAt": now,
+            "updatedAt": now,
+            "completedAt": None,
+            "isDeleted": False,
+            "schemaVersion": 1,
+        }
+        self._bucket(agency_id)[task_id] = record
+        return Task.from_record(task_id, record)
+
+    def get(self, agency_id: str, task_id: str):
+        from app.models.task import Task
+
+        rec = self._bucket(agency_id).get(task_id)
+        return Task.from_record(task_id, rec) if rec else None
+
+    def require(self, agency_id: str, task_id: str):
+        found = self.get(agency_id, task_id)
+        if found is None:
+            raise AppError("TASK_NOT_FOUND", "Task not found.", 404)
+        return found
+
+    def update(self, agency_id, task_id, changes, *, actor_uid, expected_version=None,
+               extra_version_fields=None):
+        from app.models.task import Task
+
+        existing = self.require(agency_id, task_id)
+        if expected_version is not None and existing.version != expected_version:
+            raise AppError("VERSION_CONFLICT", "stale", 409)
+        now = server_now()
+        entry = {"at": now.isoformat(), "by": actor_uid,
+                 "changes": {k: str(getattr(existing, k, "-")) for k in changes}}
+        versions = (existing.versions + [entry])[-50:]
+        self._bucket(agency_id)[task_id].update(
+            {**changes, "versions": versions, "version": existing.version + 1,
+             "updatedAt": now, **(extra_version_fields or {})}
+        )
+        return Task.from_record(task_id, self._bucket(agency_id)[task_id])
+
+    def soft_delete(self, agency_id, task_id) -> None:
+        self.require(agency_id, task_id)
+        self._bucket(agency_id)[task_id].update({"isDeleted": True})
+
+    def move(self, agency_id, task_id, *, status_key, position, actor_uid,
+             expected_version=None):
+        from app.models.task import Task
+
+        existing = self.require(agency_id, task_id)
+        if expected_version is not None and existing.version != expected_version:
+            raise AppError("VERSION_CONFLICT", "stale", 409)
+        now = server_now()
+        completed = now if (status_key == "done" and existing.status_key != "done") else (
+            None if status_key != "done" else existing.completed_at
+        )
+        entry = {"at": now.isoformat(), "by": actor_uid,
+                 "changes": {"statusKey": existing.status_key}}
+        self._bucket(agency_id)[task_id].update(
+            {"statusKey": status_key,
+             "position": float(position) if position is not None else 2_000_000 + self._seq,
+             "completedAt": completed,
+             "versions": (existing.versions + [entry])[-50:],
+             "version": existing.version + 1,
+             "updatedAt": now}
+        )
+        return Task.from_record(task_id, self._bucket(agency_id)[task_id])
+
+    def board(self, agency_id, *, limit: int = 500):
+        from app.models.task import Task
+
+        rows = [r for r in self._bucket(agency_id).values() if not r.get("isDeleted")]
+        rows.sort(key=lambda r: float(r.get("position", 0)))
+        return [Task.from_record(_id_of(self._bucket(agency_id), r), r) for r in rows[:limit]]
+
+    def list_tasks(self, agency_id, *, status=None, assignee=None, client_id=None,
+                   cursor=None, limit=50):
+        rows = [r for r in self._bucket(agency_id).values() if not r.get("isDeleted")]
+        if status:
+            rows = [r for r in rows if r.get("statusKey") == status]
+        if assignee:
+            rows = [r for r in rows if r.get("assigneeUid") == assignee]
+        if client_id:
+            rows = [r for r in rows if r.get("clientId") == client_id]
+        rows.sort(key=lambda r: float(r.get("position", 0)))
+        from app.models.task import Task
+
+        page = rows[:limit]
+        return [Task.from_record(_id_of(self._bucket(agency_id), r), r) for r in page], None
+
+    def assign(self, agency_id, task_id, *, assignee_uid, actor_uid):
+        return self.update(agency_id, task_id, {"assigneeUid": assignee_uid},
+                           actor_uid=actor_uid)
+
+    def bulk_assign(self, agency_id, task_ids, *, assignee_uid, actor_uid):
+        out = []
+        for tid in task_ids:
+            if self.get(agency_id, tid) is not None:
+                self.assign(agency_id, tid, assignee_uid=assignee_uid, actor_uid=actor_uid)
+                out.append(tid)
+        return out
+
+    def list_comments(self, agency_id, task_id):
+        from app.models.task import TaskComment
+
+        self.require(agency_id, task_id)
+        bucket = self._bucket(agency_id).setdefault(task_id + ":comments", {})
+        return [TaskComment.from_record(k, v) for k, v in sorted(bucket.items())]
+
+    def add_comment(self, agency_id, task_id, *, author_uid, author_name, body):
+        from app.models.task import TaskComment
+
+        self.require(agency_id, task_id)
+        cid = self._next_id()
+        record = TaskComment(id=cid, author_uid=author_uid, author_name=author_name,
+                             body=body, created_at=server_now()).to_record()
+        self._bucket(agency_id).setdefault(task_id + ":comments", {})[cid] = record
+        return TaskComment.from_record(cid, record)
+
+    def delete_comment(self, agency_id, task_id, comment_id):
+        from app.models.task import TaskComment
+
+        bucket = self._bucket(agency_id).get(task_id + ":comments", {})
+        rec = bucket.pop(comment_id, None)
+        if rec is None:
+            raise AppError("COMMENT_NOT_FOUND", "Comment not found.", 404)
+        return TaskComment.from_record(comment_id, rec)
+
+    def set_checklist(self, agency_id, task_id, items, *, actor_uid):
+
+        normalized = [
+            {"id": it.get("id") or self._next_id(), "text": str(it.get("text", ""))[:500],
+             "done": bool(it.get("done", False))}
+            for it in items if str(it.get("text", "")).strip()
+        ][:200]
+        updated = self.update(agency_id, task_id, {"checklist": normalized}, actor_uid=actor_uid)
+        return updated
+
+    def count_by_assignee(self, agency_id, assignee_uid) -> int:
+        rows = [
+            r for r in self._bucket(agency_id).values()
+            if not r.get("isDeleted") and r.get("assigneeUid") == assignee_uid
+            and r.get("statusKey") != "done"
+        ]
+        return len(rows)

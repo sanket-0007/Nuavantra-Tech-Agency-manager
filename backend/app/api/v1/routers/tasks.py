@@ -1,0 +1,526 @@
+"""Tasks, Kanban board statuses, comments, checklists (brief §17).
+
+Employees hold tasks:read + tasks:write by default — they can create, move,
+assign and comment on their agency's work. Board *structure* (custom statuses)
+is agencyAdmin-only (settings:write equivalent → CLIENTS_WRITE is too narrow,
+so we gate on AGENCY_UPDATE which only admins hold by default).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Response, status
+
+from app.core.deps import (
+    RequestContext,
+    agency_scope,
+    get_audit_repository,
+    require_permission,
+)
+from app.core.errors import AppError
+from app.core.permissions import Permission
+from app.core.rate_limit import rate_limit
+from app.models.task import BoardConfig, Task
+from app.repositories.base import server_now
+from app.repositories.tasks import BoardRepository, TaskRepository
+from app.schemas.task import (
+    BulkAssign,
+    ChecklistReplace,
+    CommentCreate,
+    StatusCreate,
+    StatusReorder,
+    StatusUpdate,
+    TaskAssign,
+    TaskCreate,
+    TaskMove,
+    TaskUpdate,
+)
+
+router = APIRouter(tags=["tasks"])
+
+WRITE_LIMIT = "60/minute"
+
+
+def get_task_repository() -> TaskRepository:
+    return TaskRepository()
+
+
+def get_board_repository() -> BoardRepository:
+    return BoardRepository()
+
+
+def _task_out(t: Task) -> dict[str, Any]:
+    return {
+        "id": t.id,
+        "title": t.title,
+        "description": t.description,
+        "statusKey": t.status_key,
+        "position": t.position,
+        "clientId": t.client_id,
+        "serviceId": t.service_id,
+        "assigneeUid": t.assignee_uid,
+        "priority": t.priority,
+        "dueDate": t.due_date,
+        "labels": t.labels,
+        "checklist": [c.to_record() for c in t.checklist],
+        "version": t.version,
+        "versions": t.versions[-10:],  # history capped in responses
+        "createdBy": t.created_by,
+        "createdAt": t.created_at,
+        "updatedAt": t.updated_at,
+        "completedAt": t.completed_at,
+        "recurrence": t.recurrence,
+        "parentTaskId": t.parent_task_id,
+        "isDeleted": t.is_deleted,
+        "checklistDone": sum(1 for c in t.checklist if c.done),
+        "checklistTotal": len(t.checklist),
+    }
+
+
+def _board_out(board: BoardConfig) -> dict[str, Any]:
+    return {
+        "statuses": sorted(board.statuses, key=lambda s: s.get("position", 0)),
+        "updatedAt": board.updated_at,
+    }
+
+
+def _ensure_status(board: BoardConfig, key: str) -> None:
+    if key not in {s["key"] for s in board.statuses}:
+        raise AppError("UNKNOWN_STATUS", f"Unknown board status '{key}'.", 422)
+
+
+def _audit(audit_repo, ctx: RequestContext, *, action: str, target_id: str,
+           changes: dict[str, tuple[object, object]]) -> None:
+    audit_repo.append_activity(
+        agency_scope(ctx),
+        {
+            "actorUid": ctx.verified.uid,
+            "actorRole": ctx.verified.role,
+            "action": action,
+            "targetType": "task",
+            "targetId": target_id,
+            "agencyId": agency_scope(ctx),
+            "metadata": {"changes": {k: str(v) for k, v in list(changes.items())[:8]}},
+        },
+    )
+
+
+# ----------------------------------------------------------------- board
+
+
+@router.get("/board")
+def get_board(
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    board_repo: BoardRepository = Depends(get_board_repository),
+) -> dict:
+    return _board_out(board_repo.get(agency_scope(ctx)))
+
+
+@router.post(
+    "/board/statuses",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def create_status(
+    payload: StatusCreate,
+    ctx: RequestContext = Depends(require_permission(Permission.AGENCY_UPDATE)),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    if payload.key in {s["key"] for s in board.statuses}:
+        raise AppError("STATUS_EXISTS", "That status key already exists.", 409)
+    if len(board.statuses) >= 10:
+        raise AppError("TOO_MANY_STATUSES", "A board can have at most 10 statuses.", 422)
+    board.statuses.append(
+        {
+            "key": payload.key,
+            "label": payload.label,
+            "color": payload.color,
+            "position": max((s.get("position", 0) for s in board.statuses), default=-1) + 1,
+            "system": False,
+        }
+    )
+    board_repo.save(scope, board)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "board.status_created", "targetType": "board", "targetId": payload.key,
+         "agencyId": scope, "metadata": {"label": payload.label}},
+    )
+    return _board_out(board)
+
+
+@router.patch("/board/statuses/{key}", dependencies=[Depends(rate_limit(WRITE_LIMIT))])
+def update_status(
+    key: str,
+    payload: StatusUpdate,
+    ctx: RequestContext = Depends(require_permission(Permission.AGENCY_UPDATE)),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    target = next((s for s in board.statuses if s["key"] == key), None)
+    if target is None:
+        raise AppError("UNKNOWN_STATUS", f"Unknown board status '{key}'.", 404)
+    changes = payload.model_dump(exclude_unset=True)
+    if "color" in changes and changes["color"] is None:
+        changes.pop("color")
+    target.update(changes)
+    board_repo.save(scope, board)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "board.status_updated", "targetType": "board", "targetId": key,
+         "agencyId": scope, "metadata": {"changes": {k: str(v) for k, v in changes.items()}}},
+    )
+    return _board_out(board)
+
+
+@router.delete(
+    "/board/statuses/{key}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def delete_status(
+    key: str,
+    ctx: RequestContext = Depends(require_permission(Permission.AGENCY_UPDATE)),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    task_repo: TaskRepository = Depends(get_task_repository),
+    audit=Depends(get_audit_repository),
+) -> Response:
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    target = next((s for s in board.statuses if s["key"] == key), None)
+    if target is None:
+        raise AppError("UNKNOWN_STATUS", f"Unknown board status '{key}'.", 404)
+    if target.get("system"):
+        raise AppError("SYSTEM_STATUS", "Default board statuses cannot be deleted.", 409)
+    # refuse to orphan tasks
+    live = [t for t in task_repo.board(scope) if t.status_key == key]
+    if live:
+        raise AppError(
+            "STATUS_NOT_EMPTY",
+            f"{len(live)} task(s) still use this status — move them first.",
+            409,
+        )
+    board.statuses = [s for s in board.statuses if s["key"] != key]
+    board_repo.save(scope, board)
+    audit.append_activity(
+        scope,
+        {"actorUid": ctx.verified.uid, "actorRole": ctx.verified.role,
+         "action": "board.status_deleted", "targetType": "board", "targetId": key,
+         "agencyId": scope, "metadata": {}},
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/board/statuses/reorder", dependencies=[Depends(rate_limit(WRITE_LIMIT))])
+def reorder_statuses(
+    payload: StatusReorder,
+    ctx: RequestContext = Depends(require_permission(Permission.AGENCY_UPDATE)),
+    board_repo: BoardRepository = Depends(get_board_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    if set(payload.keys) != {s["key"] for s in board.statuses}:
+        raise AppError(
+            "REORDER_MISMATCH", "Reorder must include exactly the current status keys.", 422
+        )
+    for position, key in enumerate(payload.keys):
+        for s in board.statuses:
+            if s["key"] == key:
+                s["position"] = position
+    board_repo.save(scope, board)
+    return _board_out(board)
+
+
+# ----------------------------------------------------------------- tasks
+
+
+@router.get("/tasks")
+def list_tasks(
+    response: Response,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    repo: TaskRepository = Depends(get_task_repository),
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+    assignee: Annotated[str | None, Query(max_length=128)] = None,
+    client_id: Annotated[str | None, Query(alias="clientId", max_length=128)] = None,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict:
+    items, next_cursor = repo.list_tasks(
+        agency_scope(ctx), status=status_filter, assignee=assignee,
+        client_id=client_id, cursor=cursor, limit=limit,
+    )
+    if next_cursor:
+        response.headers["X-Next-Cursor"] = next_cursor
+    return {"items": [_task_out(t) for t in items], "nextCursor": next_cursor}
+
+
+@router.get("/tasks/board")
+def get_kanban(
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    repo: TaskRepository = Depends(get_task_repository),
+    board_repo: BoardRepository = Depends(get_board_repository),
+) -> dict:
+    """Everything the Kanban needs in one call: statuses + live tasks."""
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    tasks = repo.board(scope)
+    columns: dict[str, list[dict[str, Any]]] = {
+        s["key"]: [] for s in sorted(board.statuses, key=lambda x: x.get("position", 0))
+    }
+    for t in tasks:
+        columns.setdefault(t.status_key, []).append(_task_out(t))
+    return {"board": _board_out(board), "columns": columns, "total": len(tasks)}
+
+
+@router.post(
+    "/tasks",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def create_task(
+    payload: TaskCreate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    board = board_repo.get(scope)
+    status_key = payload.statusKey or "todo"
+    _ensure_status(board, status_key)
+    data = payload.model_dump()
+    data.pop("statusKey", None)
+    if data.get("recurrence") == "none":
+        data["recurrence"] = None
+    created = repo.create(
+        scope, {**data, "statusKey": status_key, "createdBy": ctx.verified.uid}
+    )
+    _audit(audit, ctx, action="task.created", target_id=created.id,
+           changes={"title": ("", created.title)})
+    return _task_out(created)
+
+
+@router.get("/tasks/{task_id}")
+def get_task(
+    task_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    repo: TaskRepository = Depends(get_task_repository),
+) -> dict:
+    return _task_out(repo.require(agency_scope(ctx), task_id))
+
+
+@router.patch(
+    "/tasks/{task_id}",
+    dependencies=[
+        Depends(require_permission(Permission.TASKS_WRITE)),
+        Depends(rate_limit(WRITE_LIMIT)),
+    ],
+)
+def update_task(
+    task_id: str,
+    payload: TaskUpdate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    changes = payload.model_dump(exclude_unset=True)
+    expected = changes.pop("expectedVersion", None)
+    if not changes:
+        raise AppError("NO_CHANGES", "No changes supplied.", 422)
+    if "statusKey" in changes:
+        _ensure_status(board_repo.get(scope), changes["statusKey"])
+    if changes.get("recurrence") == "none":
+        changes["recurrence"] = None
+    extra: dict[str, Any] = {}
+    if changes.get("statusKey") == "done":
+        extra["completedAt"] = repo.require(scope, task_id).completed_at or server_now()
+    elif "statusKey" in changes and changes["statusKey"] != "done":
+        extra["completedAt"] = None
+    updated = repo.update(
+        scope, task_id, changes, actor_uid=ctx.verified.uid,
+        expected_version=expected, extra_version_fields=extra,
+    )
+    _audit(audit, ctx, action="task.updated", target_id=task_id,
+           changes={k: ("-", str(v)) for k, v in changes.items()})
+    return _task_out(updated)
+
+
+@router.post(
+    "/tasks/{task_id}/move",
+    dependencies=[
+        Depends(require_permission(Permission.TASKS_WRITE)),
+        Depends(rate_limit(WRITE_LIMIT)),
+    ],
+)
+def move_task(
+    task_id: str,
+    payload: TaskMove,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    board_repo: BoardRepository = Depends(get_board_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    _ensure_status(board_repo.get(scope), payload.statusKey)
+    moved = repo.move(
+        scope, task_id, status_key=payload.statusKey, position=payload.position,
+        actor_uid=ctx.verified.uid, expected_version=payload.expectedVersion,
+    )
+    _audit(audit, ctx, action="task.moved", target_id=task_id,
+           changes={"statusKey": ("-", payload.statusKey)})
+    return _task_out(moved)
+
+
+@router.post("/tasks/{task_id}/assign")
+def assign_task(
+    task_id: str,
+    payload: TaskAssign,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    updated = repo.assign(scope, task_id, assignee_uid=payload.assigneeUid,
+                          actor_uid=ctx.verified.uid)
+    _audit(audit, ctx, action="task.assigned", target_id=task_id,
+           changes={"assigneeUid": ("-", str(payload.assigneeUid))})
+    return _task_out(updated)
+
+
+@router.post("/tasks/bulk-assign")
+def bulk_assign(
+    payload: BulkAssign,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    scope = agency_scope(ctx)
+    updated = repo.bulk_assign(
+        scope, payload.taskIds, assignee_uid=payload.assigneeUid,
+        actor_uid=ctx.verified.uid,
+    )
+    _audit(audit, ctx, action="task.bulk_assigned", target_id="batch",
+           changes={"count": (0, len(updated)), "assigneeUid": ("-", str(payload.assigneeUid))})
+    return {"updated": updated, "count": len(updated)}
+
+
+@router.delete(
+    "/tasks/{task_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[
+        Depends(require_permission(Permission.TASKS_WRITE)),
+        Depends(rate_limit(WRITE_LIMIT)),
+    ],
+)
+def delete_task(
+    task_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    audit=Depends(get_audit_repository),
+) -> Response:
+    scope = agency_scope(ctx)
+    repo.require(scope, task_id)
+    repo.soft_delete(scope, task_id)
+    _audit(audit, ctx, action="task.deleted", target_id=task_id,
+           changes={"isDeleted": (False, True)})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -------------------------------------------------------------- comments
+
+
+@router.get("/tasks/{task_id}/comments")
+def list_comments(
+    task_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_READ)),
+    repo: TaskRepository = Depends(get_task_repository),
+) -> dict:
+    comments = repo.list_comments(agency_scope(ctx), task_id)
+    return {
+        "items": [
+            {
+                "id": c.id,
+                "authorUid": c.author_uid,
+                "authorName": c.author_name,
+                "body": c.body,
+                "createdAt": c.created_at,
+                "editedAt": c.edited_at,
+            }
+            for c in comments
+        ]
+    }
+
+
+@router.post(
+    "/tasks/{task_id}/comments",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def add_comment(
+    task_id: str,
+    payload: CommentCreate,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+) -> dict:
+    name = ((ctx.user or {}).get("displayName") or ctx.verified.email or "Team member")
+    comment = repo.add_comment(
+        agency_scope(ctx), task_id, author_uid=ctx.verified.uid,
+        author_name=name, body=payload.body.strip(),
+    )
+    return {"id": comment.id, "authorUid": comment.author_uid,
+            "authorName": comment.author_name, "body": comment.body,
+            "createdAt": comment.created_at}
+
+
+@router.delete(
+    "/tasks/{task_id}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_comment(
+    task_id: str,
+    comment_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+    audit=Depends(get_audit_repository),
+) -> Response:
+    scope = agency_scope(ctx)
+    # authorize first: authors may delete their own; admins may delete any
+    existing = next(
+        (c for c in repo.list_comments(scope, task_id) if c.id == comment_id), None
+    )
+    if existing is None:
+        raise AppError("COMMENT_NOT_FOUND", "Comment not found.", 404)
+    if existing.author_uid != ctx.verified.uid and ctx.verified.role != "agencyAdmin":
+        raise AppError("FORBIDDEN", "You can only delete your own comments.", 403)
+    repo.delete_comment(scope, task_id, comment_id)
+    _audit(audit, ctx, action="task.comment_deleted", target_id=task_id,
+           changes={"commentId": (comment_id, "")})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ------------------------------------------------------------- checklist
+
+
+@router.put("/tasks/{task_id}/checklist")
+def replace_checklist(
+    task_id: str,
+    payload: ChecklistReplace,
+    ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
+    repo: TaskRepository = Depends(get_task_repository),
+) -> dict:
+    updated = repo.set_checklist(
+        agency_scope(ctx), task_id, payload.items, actor_uid=ctx.verified.uid
+    )
+    return _task_out(updated)
+
+
+__all__ = ["router"]

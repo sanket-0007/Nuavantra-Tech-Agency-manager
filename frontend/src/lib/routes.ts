@@ -13,8 +13,10 @@ export const ROUTES = {
   admin: "/admin",
   adminClients: "/admin/clients",
   adminServices: "/admin/services",
+  adminTasks: "/admin/tasks",
   employee: "/employee",
   employeeClients: "/employee/clients",
+  employeeTasks: "/employee/tasks",
   superAdmin: "/nuavantra-admin",
   privacy: "/privacy",
   terms: "/terms"

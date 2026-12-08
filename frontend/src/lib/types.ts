@@ -125,3 +125,62 @@ export interface ServiceItem {
   createdAt?: string | null;
   updatedAt?: string | null;
 }
+
+// ---- Phase 2: tasks & kanban ------------------------------------------------
+
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+
+export interface ChecklistItemT {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TaskCommentT {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  body: string;
+  createdAt?: string | null;
+  editedAt?: string | null;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  statusKey: string;
+  position: number;
+  clientId?: string | null;
+  serviceId?: string | null;
+  assigneeUid?: string | null;
+  priority: TaskPriority;
+  dueDate?: string | null;
+  labels: string[];
+  checklist: ChecklistItemT[];
+  checklistDone: number;
+  checklistTotal: number;
+  version: number;
+  versions: { at: string; by: string; changes: Record<string, string> }[];
+  createdBy: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  completedAt?: string | null;
+  recurrence?: string | null;
+  parentTaskId?: string | null;
+  isDeleted?: boolean;
+}
+
+export interface BoardStatus {
+  key: string;
+  label: string;
+  color: string;
+  position: number;
+  system?: boolean;
+}
+
+export interface KanbanBoardData {
+  board: { statuses: BoardStatus[]; updatedAt?: string | null };
+  columns: Record<string, Task[]>;
+  total: number;
+}

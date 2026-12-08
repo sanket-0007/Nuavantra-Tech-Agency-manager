@@ -6,6 +6,7 @@ import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DashboardShell, LoadingBlock, PageError } from "@/components/shell/DashboardShell";
+import { EmployeePage } from "@/features/employee/EmployeeTabBar";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import type { Client, Paged } from "@/lib/types";
@@ -27,6 +28,7 @@ export default function EmployeeClientsPage() {
   });
 
   return (
+    <EmployeePage>
     <DashboardShell workspaceLabel="Clients">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Clients</h1>
@@ -104,5 +106,6 @@ export default function EmployeeClientsPage() {
         </ul>
       )}
     </DashboardShell>
+    </EmployeePage>
   );
 }

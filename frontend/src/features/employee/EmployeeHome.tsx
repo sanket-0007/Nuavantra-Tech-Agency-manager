@@ -1,3 +1,4 @@
+import { EmployeePage } from "@/features/employee/EmployeeTabBar";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarCheck, ClipboardList, PlayCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +34,7 @@ export default function EmployeeHome() {
   });
 
   return (
+    <EmployeePage>
     <DashboardShell workspaceLabel={me?.agency?.name || "My workspace"}>
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
@@ -130,5 +132,6 @@ export default function EmployeeHome() {
         </div>
       </Card>
     </DashboardShell>
+    </EmployeePage>
   );
 }
