@@ -391,10 +391,15 @@ export default function AdminHome() {
             </div>
             <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
           </Link>
-          <ComingSoonCard
-            title="Performance & CSV import"
-            detail="Ad, website, SEO and social metrics with import previews."
-          />
+          <Link to={ROUTES.adminMetrics} className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700">
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200">Performance & CSV import</h3>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                Ad, website, SEO and social metrics with import previews.
+              </p>
+            </div>
+            <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
+          </Link>
           <ComingSoonCard
             title="Reports & Finance"
             detail="Monthly client reports, weekly summaries and invoice tracking."

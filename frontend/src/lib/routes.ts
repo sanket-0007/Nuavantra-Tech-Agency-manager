@@ -16,6 +16,7 @@ export const ROUTES = {
   adminTasks: "/admin/tasks",
   adminEmployees: "/admin/employees",
   adminApprovals: "/admin/approvals",
+  adminMetrics: "/admin/metrics",
   employee: "/employee",
   employeeClients: "/employee/clients",
   employeeTasks: "/employee/tasks",

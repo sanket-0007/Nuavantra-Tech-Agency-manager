@@ -217,3 +217,80 @@ export interface ApprovalStats {
   longestPendingDays: number;
   pendingOver3Days: number;
 }
+
+export interface MetricCounters {
+  impressions: number;
+  clicks: number;
+  spend: number;
+  conversions: number;
+  leads: number;
+  revenue: number;
+  sessions: number;
+}
+
+export interface MetricRatios {
+  ctr: number | null;
+  cpc: number | null;
+  cpm: number | null;
+  cpl: number | null;
+  roas: number | null;
+}
+
+export interface MetricRow {
+  id: string;
+  clientId: string;
+  platform: string;
+  category: string;
+  date: string;
+  counters: MetricCounters;
+  ratios: MetricRatios;
+  source: string;
+  importBatchId: string | null;
+  createdBy: string;
+  createdAt: string | null;
+}
+
+export interface MetricTrendPoint extends Partial<MetricCounters> {
+  period: string;
+  ctr?: number | null;
+  cpc?: number | null;
+  cpm?: number | null;
+  cpl?: number | null;
+  roas?: number | null;
+}
+
+export interface MetricAggregate {
+  trend: MetricTrendPoint[];
+  byPlatform: ({ platform: string } & MetricTrendPoint)[];
+  monthOverMonth: {
+    month: string;
+    totals: MetricTrendPoint;
+    momChangePct?: Record<string, number | null>;
+  }[];
+  rowsScanned: number;
+}
+
+export interface CsvPreviewResult {
+  dryRun: boolean;
+  valid: boolean;
+  headers: string[];
+  mapping: Record<string, string>;
+  rowCount: number;
+  errorCount: number;
+  errors: string[];
+  warnings: string[];
+  sample: Record<string, string | number>[];
+  maxRows: number;
+  maxBytes: number;
+}
+
+export interface CsvImportResult {
+  dryRun: boolean;
+  batchId?: string;
+  imported?: number;
+  skippedDuplicates?: number;
+  warnings?: string[];
+  headers?: string[];
+  mapping?: Record<string, string>;
+  rowCount?: number;
+}

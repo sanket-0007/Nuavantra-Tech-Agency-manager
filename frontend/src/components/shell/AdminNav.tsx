@@ -25,11 +25,11 @@ const SECTIONS: NavSection[] = [
   { to: ROUTES.adminServices, label: "Services", icon: Package },
   { to: ROUTES.adminTasks, label: "Tasks", icon: KanbanSquare },
   { to: ROUTES.adminEmployees, label: "Team", icon: UsersRound },
-  { to: ROUTES.adminApprovals, label: "Approvals", icon: ClipboardCheck }
+  { to: ROUTES.adminApprovals, label: "Approvals", icon: ClipboardCheck },
+  { to: ROUTES.adminMetrics, label: "Metrics", icon: BarChart3 }
 ] as const;
 
 const SOON = [
-  { label: "Metrics", icon: BarChart3 },
   { label: "Reports", icon: FileText },
   { label: "Settings", icon: Settings }
 ] as const;
