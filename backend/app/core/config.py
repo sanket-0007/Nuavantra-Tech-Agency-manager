@@ -38,7 +38,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     docs_enabled: bool = True
 
-    max_request_bytes: int = 1_000_000  # 1 MB for Phase 1 endpoints (CSV limits come in Phase 3)
+    max_request_bytes: int = 1_000_000  # 1 MB default for API endpoints
+    max_csv_import_bytes: int = 2_000_000  # brief §17.2: CSV import capped at 2 MB
 
     @property
     def is_production(self) -> bool:

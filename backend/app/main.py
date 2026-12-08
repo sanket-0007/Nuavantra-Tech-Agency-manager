@@ -39,7 +39,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         settings = get_settings()
 
         content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit() and int(content_length) > settings.max_request_bytes:
+        # CSV import (Phase 3 §17.2) allows up to 2 MB — every other endpoint
+        # keeps the 1 MB default.
+        path_cap = (
+            settings.max_csv_import_bytes
+            if request.url.path.endswith("/metrics/import")
+            else settings.max_request_bytes
+        )
+        if content_length and content_length.isdigit() and int(content_length) > path_cap:
             request_id_var.reset(token)
             return _json_error(
                 413,

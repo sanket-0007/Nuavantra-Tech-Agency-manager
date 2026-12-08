@@ -12,6 +12,7 @@ from app.api.v1.routers import (
     employees,
     health,
     invites,
+    metrics,
     notifications,
     platform,
     presence,
@@ -26,6 +27,7 @@ api_router.include_router(employees.router)
 api_router.include_router(clients.router)
 api_router.include_router(tasks.router)
 api_router.include_router(approvals.router)
+api_router.include_router(metrics.router)
 api_router.include_router(presence.router)
 api_router.include_router(notifications.router)
 api_router.include_router(agencies.router)

@@ -712,3 +712,85 @@ class TestApprovalRepository:
         assert stats["pendingCount"] == 1
         assert stats["longestPendingDays"] >= 7
         assert stats["pendingOver3Days"] == 1
+
+
+# ------------------------------------------------- metrics (Phase 3 batch 2)
+
+
+class TestMetricRepository:
+    def test_create_dedup_and_batch_undo(self, db):
+        from app.repositories.metrics import MetricRepository
+
+        repo = MetricRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        kwargs = dict(client_id="c1", platform="meta_ads", date="2026-12-01",
+                      counters={"impressions": 100, "clicks": 5, "spend": 2.5},
+                      category="ad", source="csv", created_by="root")
+        rec, created = repo.create(agency, import_batch_id="batch-1", **kwargs)
+        assert created is True
+        # identical content → dedup (even from another batch)
+        _, created2 = repo.create(agency, import_batch_id="batch-2", **kwargs)
+        assert created2 is False
+        # other agency → own hash space
+        _, created3 = repo.create(other, **kwargs)
+        assert created3 is True
+
+        # list + filters
+        items, _ = repo.list_metrics(agency, client_id="c1", limit=10)
+        assert len(items) == 1
+        items2, _ = repo.list_metrics(agency, platform="google_ads", limit=10)
+        assert items2 == []
+        items3, _ = repo.list_metrics(agency, date_from="2026-12-01", limit=10)
+        assert len(items3) == 1
+
+        # batch undo removes only that batch
+        assert repo.delete_batch(agency, "batch-1") == 1
+        assert repo.list_metrics(agency, limit=10)[0] == []
+        # other agency untouched
+        assert len(repo.list_metrics(other, limit=10)[0]) == 1
+
+    def test_aggregate_trend_platform_mom(self, db):
+        from app.repositories.metrics import MetricRepository
+
+        repo = MetricRepository(db)
+        agency = _uniq("ag")
+        rows = [
+            ("2026-11-10", "meta_ads", {"impressions": 100, "clicks": 10, "spend": 5}),
+            ("2026-11-12", "google_ads", {"impressions": 200, "clicks": 20, "spend": 15}),
+            ("2026-12-01", "meta_ads", {"impressions": 400, "clicks": 40, "spend": 20}),
+        ]
+        for date, platform, counters in rows:
+            repo.create(agency, client_id="c1", platform=platform, date=date,
+                        counters=counters, category="ad", source="manual",
+                        created_by="root")
+        agg = repo.aggregate(agency, group_by="day")
+        assert [t["period"] for t in agg["trend"]] == [
+            "2026-11-10", "2026-11-12", "2026-12-01"]
+        assert agg["trend"][0]["ctr"] == 10.0  # 10/100
+        platforms = {p["platform"]: p for p in agg["byPlatform"]}
+        assert platforms["meta_ads"]["spend"] == 25.0  # 5 + 20
+        assert platforms["meta_ads"]["impressions"] == 500.0
+        months = agg["monthOverMonth"]
+        assert [m["month"] for m in months] == ["2026-11", "2026-12"]
+        assert months[1]["momChangePct"]["impressions"] == 33.3  # (400-300)/300
+
+        # filter by platform narrows the scan
+        agg2 = repo.aggregate(agency, platform="google_ads")
+        assert agg2["rowsScanned"] == 1
+        assert len(agg2["byPlatform"]) == 1
+
+    def test_list_get_delete(self, db):
+        from app.repositories.metrics import MetricRepository
+
+        repo = MetricRepository(db)
+        agency = _uniq("ag")
+        rec, _ = repo.create(agency, client_id="c1", platform="ga4",
+                             date="2026-12-02", counters={"sessions": 42},
+                             category="web", source="manual", created_by="root")
+        got = repo.get(agency, rec.id)
+        assert got is not None
+        assert got.counters["sessions"] == 42.0
+        assert got.ratios()["ctr"] is None  # no impressions → None, not crash
+        assert repo.get(agency, "missing-id") is None
+        repo.delete(agency, rec.id)
+        assert repo.get(agency, rec.id) is None

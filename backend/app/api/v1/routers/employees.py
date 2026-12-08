@@ -103,6 +103,10 @@ def update_employee(
         fields["permissions"] = payload.permissions
     if payload.costRateHourly is not None:
         fields["costRateHourly"] = payload.costRateHourly
+    if payload.assignedClientIds is not None:
+        for cid in payload.assignedClientIds:
+            validate_doc_id(cid, field="assignedClientIds")
+        fields["assignedClientIds"] = payload.assignedClientIds
     if not fields:
         return EmployeeSummary.from_record(target)
 

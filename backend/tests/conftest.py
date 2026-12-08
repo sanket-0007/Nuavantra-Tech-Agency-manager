@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 
 from app.api.v1.routers.approvals import get_approval_repository
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
+from app.api.v1.routers.metrics import get_metric_repository
 from app.api.v1.routers.notifications import get_notification_repository
 from app.api.v1.routers.presence import get_presence_repository
 from app.api.v1.routers.tasks import (
@@ -53,6 +54,7 @@ from tests.fakes import (
     FakeClaimsManager,
     FakeClientRepository,
     FakeInviteRepository,
+    FakeMetricRepository,
     FakeNotificationRepository,
     FakePlatformRepository,
     FakePresenceRepository,
@@ -69,7 +71,7 @@ from tests.fakes import (
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
                  clients=None, services=None, tasks=None, board=None, templates=None,
-                 presence=None, notifications=None, approvals=None):
+                 presence=None, notifications=None, approvals=None, metrics=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -87,6 +89,7 @@ class TestEnv:
         self.presence = presence
         self.notifications = notifications
         self.approvals = approvals
+        self.metrics = metrics
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -149,6 +152,8 @@ def env() -> TestEnv:
     presence = FakePresenceRepository()
     notifications = FakeNotificationRepository()
     approvals = FakeApprovalRepository()
+    metrics = FakeMetricRepository()
+    app.dependency_overrides[get_metric_repository] = lambda: metrics
 
     app.dependency_overrides[get_approval_repository] = lambda: approvals
 
@@ -172,7 +177,7 @@ def env() -> TestEnv:
     client = TestClient(app, raise_server_exceptions=False)
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
                        clients, services, tasks, board, templates, presence, notifications,
-                       approvals)
+                       approvals, metrics)
     try:
         yield test_env
     finally:

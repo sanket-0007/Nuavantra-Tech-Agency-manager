@@ -992,3 +992,145 @@ class FakeApprovalRepository:
             "longestPendingDays": max(pending_waiting) if pending_waiting else 0,
             "pendingOver3Days": sum(1 for d in pending_waiting if d > 3),
         }
+
+
+# ---- Phase 3: metrics -------------------------------------------------------
+
+
+class FakeMetricRepository:
+    """In-memory metrics with row-hash dedup, batch undo and aggregation."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+        self._seq = 0
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id, *, client_id, platform, date, counters, category,
+               source="manual", created_by="", import_batch_id=None, metric_id=None):
+        from app.models.metric import MetricRecord, row_hash
+
+        digest = row_hash(agency_id, client_id, platform, date, counters)
+        for rec in self._bucket(agency_id).values():
+            if rec.get("rowHash") == digest:
+                return MetricRecord.from_record("dup", rec), False
+        self._seq += 1
+        metric_id = metric_id or f"met-{self._seq:05d}"
+        record = {
+            "agencyId": agency_id, "clientId": client_id, "platform": platform,
+            "category": category, "date": date,
+            "counters": {k: float(counters.get(k, 0) or 0)
+                         for k in ("impressions", "clicks", "spend", "conversions",
+                                   "leads", "revenue", "sessions")},
+            "rowHash": digest, "importBatchId": import_batch_id, "source": source,
+            "createdBy": created_by, "createdAt": server_now(), "schemaVersion": 1,
+        }
+        self._bucket(agency_id)[metric_id] = record
+        return MetricRecord.from_record(metric_id, record), True
+
+    def get(self, agency_id, metric_id):
+        from app.models.metric import MetricRecord
+
+        rec = self._bucket(agency_id).get(metric_id)
+        return MetricRecord.from_record(metric_id, rec) if rec else None
+
+    def delete(self, agency_id, metric_id) -> None:
+        if metric_id not in self._bucket(agency_id):
+            raise AppError("METRIC_NOT_FOUND", "Metric not found.", 404)
+        self._bucket(agency_id).pop(metric_id)
+
+    def delete_batch(self, agency_id, import_batch_id) -> int:
+        bucket = self._bucket(agency_id)
+        doomed = [k for k, r in bucket.items()
+                  if r.get("importBatchId") == import_batch_id]
+        for k in doomed:
+            bucket.pop(k)
+        return len(doomed)
+
+    def list_metrics(self, agency_id, *, client_id=None, platform=None,
+                     category=None, date_from=None, date_to=None,
+                     cursor=None, limit=50):
+        from app.models.metric import MetricRecord
+
+        rows = list(self._bucket(agency_id).values())
+        if client_id:
+            rows = [r for r in rows if r.get("clientId") == client_id]
+        if platform:
+            rows = [r for r in rows if r.get("platform") == platform]
+        if category:
+            rows = [r for r in rows if r.get("category") == category]
+        if date_from:
+            rows = [r for r in rows if str(r.get("date", "")) >= date_from]
+        if date_to:
+            rows = [r for r in rows if str(r.get("date", "")) <= date_to]
+        rows.sort(key=lambda r: (str(r.get("date", "")), r.get("clientId", "")),
+                  reverse=True)
+        page = rows[:limit]
+        items = [MetricRecord.from_record(_id_of(self._bucket(agency_id), r), r)
+                 for r in page]
+        next_cursor = None
+        if len(page) == limit and len(rows) > limit:
+            import base64
+
+            next_cursor = base64.urlsafe_b64encode(
+                _id_of(self._bucket(agency_id), page[-1]).encode()
+            ).decode()
+        return items, next_cursor
+
+    def list_batch(self, agency_id, import_batch_id):
+        from app.models.metric import MetricRecord
+
+        return [
+            MetricRecord.from_record(k, r)
+            for k, r in self._bucket(agency_id).items()
+            if r.get("importBatchId") == import_batch_id
+        ]
+
+    def aggregate(self, agency_id, *, client_id=None, platform=None,
+                  category=None, date_from=None, date_to=None, group_by="day"):
+        from app.models.metric import METRIC_COUNTERS, derive_ratios
+
+        items, _ = self.list_metrics(
+            agency_id, client_id=client_id, platform=platform, category=category,
+            date_from=date_from, date_to=date_to, limit=10_000,
+        )
+        by_period: dict[str, dict[str, float]] = {}
+        by_platform: dict[str, dict[str, float]] = {}
+        by_month: dict[str, dict[str, float]] = {}
+        for m in items:
+            period = m.date[:7] if group_by == "month" else m.date
+            for target in (by_period.setdefault(period, {}),
+                           by_platform.setdefault(m.platform, {}),
+                           by_month.setdefault(m.date[:7], {})):
+                for key in METRIC_COUNTERS:
+                    target[key] = target.get(key, 0.0) + m.counters.get(key, 0.0)
+
+        def with_ratios(t):
+            out = dict(t)
+            out.update(derive_ratios(t))
+            return out
+
+        months = sorted(by_month)
+        mom = []
+        for i, month in enumerate(months):
+            entry: dict[str, Any] = {"month": month,
+                                     "totals": with_ratios(by_month[month])}
+            if i > 0:
+                prev, cur = by_month[months[i - 1]], by_month[month]
+                entry["momChangePct"] = {
+                    k: (round((cur.get(k, 0) - prev.get(k, 0)) / prev[k] * 100, 1)
+                        if prev.get(k) else None)
+                    for k in METRIC_COUNTERS
+                }
+            mom.append(entry)
+        return {
+            "trend": [{"period": p, **with_ratios(t)}
+                      for p, t in sorted(by_period.items())],
+            "byPlatform": [{"platform": p, **with_ratios(t)}
+                           for p, t in sorted(by_platform.items(),
+                                              key=lambda kv: kv[1].get("spend", 0),
+                                              reverse=True)],
+            "monthOverMonth": mom,
+            "rowsScanned": len(items),
+        }

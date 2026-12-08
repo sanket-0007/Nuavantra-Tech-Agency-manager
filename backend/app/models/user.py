@@ -39,6 +39,7 @@ class EmployeePatchRequest(StrictModel):
     status: str | None = Field(default=None, pattern="^(active|disabled)$")
     permissions: dict[str, bool] | None = None
     costRateHourly: float | None = Field(default=None, ge=0, le=100_000)
+    assignedClientIds: list[str] | None = None  # clients this employee may log against
 
 
 class EmployeeSummary(StrictModel):
@@ -51,6 +52,7 @@ class EmployeeSummary(StrictModel):
     jobTitle: str | None = None
     status: str
     permissions: dict[str, bool] = Field(default_factory=dict)
+    assignedClientIds: list[str] = Field(default_factory=list)
     lastLoginAt: datetime | None = None
     createdAt: datetime | None = None
 
@@ -64,6 +66,7 @@ class EmployeeSummary(StrictModel):
             jobTitle=doc.get("jobTitle"),
             status=doc.get("status", "active"),
             permissions=doc.get("permissions") or {},
+            assignedClientIds=list(doc.get("assignedClientIds") or []),
             lastLoginAt=doc.get("lastLoginAt"),
             createdAt=doc.get("createdAt"),
         )

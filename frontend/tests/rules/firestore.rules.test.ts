@@ -210,3 +210,45 @@ describe("approvals: deny-by-default, backend-only", () => {
     await assertFails(getDoc(doc(superAdmin(), approvalPath)));
   });
 });
+
+// ---- Phase 3: metrics collection --------------------------------------------
+// Metrics are backend-only (Admin SDK) like approvals — no browser access.
+
+describe("metrics: deny-by-default, backend-only", () => {
+  const METRIC = {
+    clientId: "c1",
+    platform: "meta_ads",
+    category: "ad",
+    date: "2026-12-01",
+    counters: { impressions: 100, clicks: 5, spend: 2.5 },
+    rowHash: "abc123",
+    source: "csv",
+    createdBy: "root",
+    createdAt: "2026-12-01T00:00:00+00:00",
+    schemaVersion: 1
+  };
+  const metricPath = `agencies/${AGENCY_A}/metrics/m1`;
+
+  it("anonymous cannot read or write metrics", async () => {
+    await assertFails(getDoc(doc(anonymous(), metricPath)));
+    await assertFails(anonymous().doc(metricPath).set(METRIC));
+  });
+
+  it("employee cannot touch metrics directly (backend API only)", async () => {
+    await assertFails(getDoc(doc(employeeA(), metricPath)));
+    await assertFails(employeeA().doc(metricPath).set(METRIC));
+    await assertFails(employeeA().doc(metricPath).update({ counters: { clicks: 999 } }));
+    await assertFails(employeeA().doc(metricPath).delete());
+  });
+
+  it("agency owner cannot touch metrics from the browser either", async () => {
+    await assertFails(getDoc(doc(ownerA(), metricPath)));
+    await assertFails(ownerA().doc(metricPath).set(METRIC));
+    await assertFails(ownerA().doc(metricPath).delete());
+  });
+
+  it("other-agency owner and superAdmin cannot read metrics", async () => {
+    await assertFails(getDoc(doc(ownerB(), metricPath)));
+    await assertFails(getDoc(doc(superAdmin(), metricPath)));
+  });
+});
