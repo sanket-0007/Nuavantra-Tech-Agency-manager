@@ -2,6 +2,7 @@ import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
   Users,
+  UsersRound,
   Package,
   KanbanSquare,
   ClipboardCheck,
@@ -22,7 +23,8 @@ const SECTIONS: NavSection[] = [
   { to: ROUTES.admin, label: "Overview", icon: LayoutDashboard, end: true },
   { to: ROUTES.adminClients, label: "Clients", icon: Users },
   { to: ROUTES.adminServices, label: "Services", icon: Package },
-  { to: ROUTES.adminTasks, label: "Tasks", icon: KanbanSquare }
+  { to: ROUTES.adminTasks, label: "Tasks", icon: KanbanSquare },
+  { to: ROUTES.adminEmployees, label: "Team", icon: UsersRound }
 ] as const;
 
 const SOON = [

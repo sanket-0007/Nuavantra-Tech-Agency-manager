@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app.api.v1.routers.tasks import get_task_repository
 from app.core.deps import (
     RequestContext,
     agency_scope,
@@ -26,14 +27,29 @@ router = APIRouter(prefix="/employees", tags=["employees"])
 def list_employees(
     ctx: RequestContext = Depends(require_permission(Permission.EMPLOYEES_READ)),
     users=Depends(get_user_repository),
+    tasks=Depends(get_task_repository),
     cursor: str | None = Query(default=None, max_length=512),
     limit: int = Query(default=25, ge=1, le=100),
 ):
-    items, next_cursor = users.list_by_agency(agency_scope(ctx), cursor=cursor, limit=limit)
-    return {
-        "items": [EmployeeSummary.from_record(i).model_dump(mode="json") for i in items],
-        "nextCursor": next_cursor,
-    }
+    """Agency roster with workload (live open tasks) + effective permissions."""
+    from app.core.permissions import effective_permissions
+
+    scope = agency_scope(ctx)
+    items, next_cursor = users.list_by_agency(scope, cursor=cursor, limit=limit)
+
+    out = []
+    for record in items:
+        summary = EmployeeSummary.from_record(record).model_dump(mode="json")
+        uid = summary["uid"]
+        # workload: open tasks assigned right now (bounded per-employee count)
+        summary["activeTasks"] = tasks.count_by_assignee(scope, uid)
+        summary["effectivePermissions"] = sorted(
+            p.value for p in effective_permissions(
+                summary["role"], summary.get("permissions") or {}
+            )
+        )
+        out.append(summary)
+    return {"items": out, "nextCursor": next_cursor}
 
 
 @router.get("/{uid}")

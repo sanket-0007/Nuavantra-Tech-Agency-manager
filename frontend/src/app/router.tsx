@@ -17,6 +17,7 @@ const ClientsPage = lazy(() => import("@/features/admin/ClientsPage"));
 const ServicesPage = lazy(() => import("@/features/admin/ServicesPage"));
 const EmployeeClientsPage = lazy(() => import("@/features/employee/EmployeeClientsPage"));
 const AdminTasksPage = lazy(() => import("@/features/tasks/AdminTasksPage"));
+const EmployeesPage = lazy(() => import("@/features/admin/EmployeesPage"));
 const EmployeeTasksPage = lazy(() => import("@/features/tasks/EmployeeTasksPage"));
 const EmployeeHome = lazy(() => import("@/features/employee/EmployeeHome"));
 const SuperAdminHome = lazy(() => import("@/features/superadmin/SuperAdminHome"));
@@ -78,6 +79,14 @@ export function AppRouter() {
               element={
                 <RequireRole role="agencyAdmin">
                   <AdminTasksPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.adminEmployees}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <EmployeesPage />
                 </RequireRole>
               }
             />
