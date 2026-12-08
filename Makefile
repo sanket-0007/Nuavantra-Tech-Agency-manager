@@ -1,5 +1,5 @@
 # Nuavantra Tech — one-command setup & common tasks
-.PHONY: setup install lint test test-rules dev dev-backend dev-frontend build migrate status superadmin
+.PHONY: setup install lint test test-rules test-integration dev dev-backend dev-frontend build migrate status superadmin
 
 setup: install
 	@echo ""

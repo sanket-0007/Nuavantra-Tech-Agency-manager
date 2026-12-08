@@ -82,6 +82,13 @@ python migrations/runner.py               # apply (refuses APP_ENV=production)
 ## 3. Tests
 
 ```bash
+make lint               # ruff + mypy + eslint + tsc
+make test               # backend unit/API + frontend unit (no emulator needed)
+make test-rules         # Firestore RULES tests on a real emulator (fireemu — no Java)
+make test-integration   # repository integration tests on the same emulator
+```
+
+```bash
 make test           # backend (pytest) + frontend (vitest)
 make lint           # ruff + mypy (backend), eslint + tsc (frontend)
 
@@ -91,6 +98,18 @@ cd frontend && npm run test:rules
 
 CI (`.github/workflows/ci.yml`) runs lint, type-check, unit/API tests, the rules tests,
 `npm audit`, `pip-audit` and a Gitleaks secret scan on every pull request.
+
+### Phase 2 feature surface
+
+- **Clients** — CRUD, status, search, brand kits, soft delete + restore
+- **Services** — catalogue with default rates
+- **Tasks & Kanban** — drag & drop (desktop) / swipeable columns (mobile),
+  custom statuses, assign + bulk-assign, comments, checklists, revision
+  history, optimistic versioning, templates, recurring tasks
+- **Employees** — workload meters + per-person permission toggles (server-enforced)
+- **Presence** — start/pause/stop; owner's live team board (realtime listener, rules path 1)
+- **Notifications** — recipient inbox + unread badge; assignment/comment triggers (realtime, rules path 2)
+- **Mobile** — employee bottom tab bar, 56px touch targets, safe-area aware
 
 ## 4. Deployment (never without explicit approval)
 
