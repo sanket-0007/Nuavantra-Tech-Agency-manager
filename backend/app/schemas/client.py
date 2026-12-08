@@ -60,6 +60,40 @@ class ClientUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=4000)
 
 
+# Kinds of live links an agency keeps per client (brief §17.3).
+LIVE_LINK_KINDS = (
+    "meta_ads", "google_ads", "ga4", "search_console", "pagespeed",
+    "instagram", "facebook", "linkedin", "tiktok", "youtube",
+    "drive", "canva", "figma", "other",
+)
+
+
+class LiveLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=1, max_length=2048)
+    kind: str = "other"
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in LIVE_LINK_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(LIVE_LINK_KINDS)}")
+        return v
+
+
+class LiveLinkOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+    url: str
+    kind: str
+    addedBy: str | None = None
+    addedAt: object = None
+
+
 class ClientOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -69,6 +103,7 @@ class ClientOut(BaseModel):
     ownerId: str | None = None
     brandKit: dict = Field(default_factory=dict)
     notes: str = ""
+    liveLinks: list[dict] = Field(default_factory=list)
     createdAt: object = None
     updatedAt: object = None
     isDeleted: bool = False

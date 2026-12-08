@@ -104,6 +104,15 @@ export interface BrandKit {
   guidelines?: string;
 }
 
+export interface LiveLink {
+  id: string;
+  label: string;
+  url: string;
+  kind: string;
+  addedBy?: string | null;
+  addedAt?: string | null;
+}
+
 export interface Client {
   id: string;
   name: string;
@@ -114,6 +123,7 @@ export interface Client {
   createdAt?: string | null;
   updatedAt?: string | null;
   isDeleted?: boolean;
+  liveLinks?: LiveLink[];
 }
 
 export interface ServiceItem {

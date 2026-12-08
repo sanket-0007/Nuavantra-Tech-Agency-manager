@@ -18,15 +18,18 @@ from app.core.deps import (
     require_permission,
 )
 from app.core.errors import AppError
-from app.core.ids import new_doc_id
+from app.core.ids import new_doc_id, validate_doc_id
 from app.core.permissions import Permission
 from app.core.rate_limit import rate_limit
+from app.core.urls import validate_safe_url
+from app.repositories.base import server_now
 from app.repositories.clients import ClientRepository
 from app.repositories.services import ServiceRepository
 from app.schemas.client import (
     ClientCreate,
     ClientOut,
     ClientUpdate,
+    LiveLinkIn,
     ServiceCreate,
     ServiceOut,
     ServiceUpdate,
@@ -65,7 +68,8 @@ def _audit(audit_repo, ctx: RequestContext, *, action: str, target_type: str,
 def _client_out(c) -> ClientOut:
     return ClientOut(
         id=c.id, name=c.name, status=c.status, ownerId=c.owner_id,
-        brandKit=c.brand_kit, notes=c.notes, createdAt=c.created_at,
+        brandKit=c.brand_kit, notes=c.notes, liveLinks=c.live_links,
+        createdAt=c.created_at,
         updatedAt=c.updated_at, isDeleted=c.is_deleted,
     )
 
@@ -164,6 +168,77 @@ def update_client(
            changes={k: (str(existing.name) if k == "name" else "-", str(v))
                     for k, v in changes.items()})
     return _client_out(updated)
+
+
+MAX_LIVE_LINKS = 20  # brief §17.3: bounded per client
+
+
+@router.post(
+    "/clients/{client_id}/links",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def add_live_link(
+    client_id: str,
+    payload: LiveLinkIn,
+    ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
+    repo: ClientRepository = Depends(get_client_repository),
+    audit=Depends(get_audit_repository),
+) -> dict:
+    """Attach a Live Link (Meta Ads, GA4, PageSpeed, Drive, …) to a client.
+
+    URL hygiene is enforced server-side: https-only, no credentials, bounded
+    length — javascript:/data:/http: are rejected with 422.
+    """
+    scope = agency_scope(ctx)
+    validate_doc_id(client_id, field="clientId")
+    existing = repo.require(scope, client_id)
+    if len(existing.live_links) >= MAX_LIVE_LINKS:
+        raise AppError(
+            "LINK_LIMIT",
+            f"A client can have at most {MAX_LIVE_LINKS} live links.",
+            422,
+        )
+    url = validate_safe_url(payload.url, field="url")
+    link = {
+        "id": new_doc_id(),
+        "label": payload.label.strip(),
+        "url": url,
+        "kind": payload.kind,
+        "addedBy": ctx.uid,
+        "addedAt": server_now(),
+    }
+    updated = repo.update(
+        scope, client_id, {"liveLinks": [*existing.live_links, link]}
+    )
+    _audit(audit, ctx, action="client.link_added", target_type="client",
+           target_id=client_id, changes={"link": ("", payload.label.strip())})
+    return _client_out(updated).liveLinks[-1]
+
+
+@router.delete(
+    "/clients/{client_id}/links/{link_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit(WRITE_LIMIT))],
+)
+def remove_live_link(
+    client_id: str,
+    link_id: str,
+    ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
+    repo: ClientRepository = Depends(get_client_repository),
+    audit=Depends(get_audit_repository),
+) -> Response:
+    scope = agency_scope(ctx)
+    validate_doc_id(client_id, field="clientId")
+    validate_doc_id(link_id, field="linkId")
+    existing = repo.require(scope, client_id)
+    remaining = [lnk for lnk in existing.live_links if lnk.get("id") != link_id]
+    if len(remaining) == len(existing.live_links):
+        raise AppError("LINK_NOT_FOUND", "Live link not found.", 404)
+    repo.update(scope, client_id, {"liveLinks": remaining})
+    _audit(audit, ctx, action="client.link_removed", target_type="client",
+           target_id=client_id, changes={"link": (link_id, "")})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete(

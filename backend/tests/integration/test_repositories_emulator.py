@@ -794,3 +794,40 @@ class TestMetricRepository:
         assert repo.get(agency, "missing-id") is None
         repo.delete(agency, rec.id)
         assert repo.get(agency, rec.id) is None
+
+
+# ---------------------------------------------- live links (Phase 3 batch 4)
+
+
+class TestClientLiveLinks:
+    def test_links_roundtrip_and_tenant_isolation(self, db):
+        from app.repositories.clients import ClientRepository
+
+        repo = ClientRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        cid = _uniq("cli")
+        repo.create(agency, {"name": "Acme", "nameLower": "acme", "status": "active"},
+                    client_id=cid)
+        # append two links
+        c = repo.require(agency, cid)
+        repo.update(agency, cid, {"liveLinks": [
+            {"id": "l1", "label": "GA4", "url": "https://analytics.google.com",
+             "kind": "ga4", "addedBy": "root", "addedAt": "2026-12-08T00:00:00+00:00"},
+            {"id": "l2", "label": "PageSpeed", "url": "https://pagespeed.web.dev",
+             "kind": "pagespeed", "addedBy": "root", "addedAt": "2026-12-08T00:00:00+00:00"},
+        ]})
+        got = repo.require(agency, cid)
+        assert [lnk["kind"] for lnk in got.live_links] == ["ga4", "pagespeed"]
+        # other agency sees nothing
+        assert repo.get(other, cid) is None
+        # remove one
+        remaining = [lnk for lnk in got.live_links if lnk["id"] != "l1"]
+        repo.update(agency, cid, {"liveLinks": remaining})
+        got2 = repo.require(agency, cid)
+        assert len(got2.live_links) == 1
+        assert got2.live_links[0]["id"] == "l2"
+        # clients without links default to []
+        cid2 = _uniq("cli")
+        repo.create(agency, {"name": "Bare", "nameLower": "bare", "status": "active"},
+                    client_id=cid2)
+        assert repo.require(agency, cid2).live_links == []

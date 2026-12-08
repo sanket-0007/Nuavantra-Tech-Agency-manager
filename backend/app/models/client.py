@@ -25,6 +25,7 @@ class Client:
     notes: str
     created_at: Any
     updated_at: Any
+    live_links: list[dict[str, Any]] = field(default_factory=list)
     deleted_at: Any = None
     deleted_by: str | None = None
     is_deleted: bool = False
@@ -40,6 +41,7 @@ class Client:
             owner_id=data.get("ownerId"),
             brand_kit=data.get("brandKit") or {},
             notes=data.get("notes", ""),
+            live_links=list(data.get("liveLinks") or []),
             created_at=data.get("createdAt"),
             updated_at=data.get("updatedAt"),
             deleted_at=data.get("deletedAt"),
@@ -56,6 +58,7 @@ class Client:
             "ownerId": self.owner_id,
             "brandKit": self.brand_kit,
             "notes": self.notes,
+            "liveLinks": self.live_links,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
             "deletedAt": self.deleted_at,

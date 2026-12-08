@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { ExternalLink, Link2, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { DashboardShell, LoadingBlock, PageError } from "@/components/shell/Dash
 import { AdminNav } from "@/components/shell/AdminNav";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import type { Client, ClientStatus, Paged } from "@/lib/types";
+import type { Client, ClientStatus, LiveLink, Paged } from "@/lib/types";
 import { ROUTES } from "@/lib/routes";
 
 const STATUS_OPTIONS: { value: ClientStatus; label: string }[] = [
@@ -218,6 +218,183 @@ function ClientForm({
   );
 }
 
+
+const LINK_KINDS = [
+  "meta_ads", "google_ads", "ga4", "search_console", "pagespeed",
+  "instagram", "facebook", "linkedin", "tiktok", "youtube",
+  "drive", "canva", "figma", "other"
+] as const;
+
+/**
+ * Live Links per client (brief §17.3): every outbound link is https-only
+ * (enforced server-side) and opens in a new tab with rel="noopener noreferrer".
+ */
+function LiveLinksPanel({
+  client,
+  canWrite,
+  onClose,
+  onChanged
+}: {
+  client: Client;
+  canWrite: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [url, setUrl] = useState("");
+  const [kind, setKind] = useState<string>("meta_ads");
+  const [error, setError] = useState<string | null>(null);
+  const links = client.liveLinks ?? [];
+
+  const add = useMutation({
+    mutationFn: () =>
+      api<LiveLink>(`/clients/${client.id}/links`, {
+        method: "POST",
+        body: { label: label.trim(), url: url.trim(), kind }
+      }),
+    onSuccess: () => {
+      setLabel("");
+      setUrl("");
+      setError(null);
+      onChanged();
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not add link.")
+  });
+
+  const remove = useMutation({
+    mutationFn: (linkId: string) =>
+      api(`/clients/${client.id}/links/${linkId}`, { method: "DELETE" }),
+    onSuccess: () => onChanged(),
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not remove link.")
+  });
+
+  return (
+    <Card className="mb-6 p-5" data-testid="live-links-panel">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+            <Link2 className="h-4 w-4" aria-hidden /> Live links — {client.name}
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Jump straight to Meta Ads, GA4, Search Console, PageSpeed, Drive, Canva…
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close live links"
+          className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+
+      {links.length === 0 ? (
+        <p className="mt-4 text-sm text-slate-500" data-testid="no-live-links">
+          No live links yet{canWrite ? " — add the first one below." : "."}
+        </p>
+      ) : (
+        <ul className="mt-4 flex flex-wrap gap-2" data-testid="live-links-list">
+          {links.map((link) => (
+            <li key={link.id} className="flex items-center gap-1">
+              <a
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-brand-400 hover:text-brand-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                data-testid={`live-link-${link.kind}`}
+                title={link.url}
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                {link.label}
+                <span className="text-xs text-slate-400">Open Live Data</span>
+              </a>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={() => remove.mutate(link.id)}
+                  disabled={remove.isPending}
+                  aria-label={`Remove link ${link.label}`}
+                  className="rounded-lg p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {canWrite && (
+        <form
+          className="mt-4 grid gap-3 sm:grid-cols-[1fr_1.4fr_auto_auto]"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!label.trim() || !url.trim()) {
+              setError("Label and URL are required.");
+              return;
+            }
+            add.mutate();
+          }}
+        >
+          <div>
+            <Label htmlFor={`ll-label-${client.id}`}>Label</Label>
+            <Input
+              id={`ll-label-${client.id}`}
+              data-testid="live-link-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Meta Ads Manager"
+              maxLength={80}
+              required
+            />
+          </div>
+          <div>
+            <Label htmlFor={`ll-url-${client.id}`}>URL (https only)</Label>
+            <Input
+              id={`ll-url-${client.id}`}
+              data-testid="live-link-url"
+              type="url"
+              inputMode="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://ads.facebook.com/manage"
+              maxLength={2048}
+              required
+            />
+          </div>
+          <div>
+            <Label htmlFor={`ll-kind-${client.id}`}>Kind</Label>
+            <select
+              id={`ll-kind-${client.id}`}
+              data-testid="live-link-kind"
+              className="mt-1 h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+            >
+              {LINK_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-end">
+            <Button type="submit" disabled={add.isPending} data-testid="live-link-add">
+              {add.isPending ? "Adding…" : "Add link"}
+            </Button>
+          </div>
+          {error && (
+            <div className="sm:col-span-4">
+              <Alert variant="error">{error}</Alert>
+            </div>
+          )}
+        </form>
+      )}
+    </Card>
+  );
+}
+
 export default function ClientsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -226,6 +403,7 @@ export default function ClientsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Client | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [linksClient, setLinksClient] = useState<Client | null>(null);
 
   // server does prefix search on q; debounce is handled by react-query keying
   const query = useQuery({
@@ -238,7 +416,17 @@ export default function ClientsPage() {
     }
   });
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["clients"] });
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["clients"] });
+    // refresh the open Live Links panel with the saved copy
+    setLinksClient((prev) => {
+      if (!prev) return prev;
+      const fresh = queryClient
+        .getQueryData<Paged<Client>>(["clients", search, statusFilter])
+        ?.items.find((c) => c.id === prev.id);
+      return fresh ?? prev;
+    });
+  };
 
   const save = useMutation({
     mutationFn: (input: { id?: string; state: ClientFormState }) =>
@@ -349,6 +537,17 @@ export default function ClientsPage() {
         </div>
       </Card>
 
+      {linksClient && (
+        <LiveLinksPanel
+          client={
+            visible.find((c) => c.id === linksClient.id) ?? linksClient
+          }
+          canWrite
+          onClose={() => setLinksClient(null)}
+          onChanged={invalidate}
+        />
+      )}
+
       {query.isLoading ? (
         <LoadingBlock label="Loading clients…" />
       ) : query.isError ? (
@@ -399,6 +598,15 @@ export default function ClientsPage() {
                     </Button>
                   ) : (
                     <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setLinksClient(c)}
+                        data-testid={`live-links-${c.id}`}
+                      >
+                        <Link2 className="h-3.5 w-3.5" aria-hidden /> Links (
+                        {(c.liveLinks ?? []).length})
+                      </Button>
                       <Button
                         size="sm"
                         variant="secondary"
