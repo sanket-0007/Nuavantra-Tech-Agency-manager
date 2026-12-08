@@ -92,3 +92,36 @@ export interface UsageSnapshot {
   storageBytesEstimate: number;
   hasData: boolean;
 }
+
+// ---- Phase 2: clients & services ------------------------------------------
+
+export type ClientStatus = "prospect" | "active" | "on_hold" | "churned";
+
+export interface BrandKit {
+  logoUrl?: string | null;
+  colors?: string[];
+  fonts?: string[];
+  guidelines?: string;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  status: ClientStatus;
+  ownerId?: string | null;
+  brandKit: BrandKit;
+  notes: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  isDeleted?: boolean;
+}
+
+export interface ServiceItem {
+  id: string;
+  name: string;
+  description: string;
+  defaultRatePerHour?: number | null;
+  status: "active" | "inactive";
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}

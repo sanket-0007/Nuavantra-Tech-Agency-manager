@@ -404,3 +404,181 @@ def make_agency_doc(
 
 def future_delta(**kwargs: int) -> datetime:
     return datetime.now(UTC) + timedelta(**kwargs)
+
+
+# ---- Phase 2: clients & services -------------------------------------------
+
+
+class FakeClientRepository:
+    """In-memory ClientRepository: {agency_id: {client_id: record}}."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id: str, data: dict[str, Any], *, client_id: str) -> Any:
+        from app.models.client import Client
+
+        now = server_now()
+        record = {
+            **data,
+            "agencyId": agency_id,
+            "createdAt": now,
+            "updatedAt": now,
+            "deletedAt": None,
+            "deletedBy": None,
+            "isDeleted": False,
+            "schemaVersion": SCHEMA_VERSION,
+        }
+        self._bucket(agency_id)[client_id] = record
+        return Client.from_record(client_id, record)
+
+    def get(self, agency_id: str, client_id: str) -> Any:
+        from app.models.client import Client
+
+        rec = self._bucket(agency_id).get(client_id)
+        return Client.from_record(client_id, rec) if rec else None
+
+    def require(self, agency_id: str, client_id: str) -> Any:
+        found = self.get(agency_id, client_id)
+        if found is None:
+            raise AppError("CLIENT_NOT_FOUND", "Client not found.", 404)
+        return found
+
+    def update(self, agency_id: str, client_id: str, changes: dict[str, Any]) -> Any:
+        self.require(agency_id, client_id)
+        self._bucket(agency_id)[client_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, client_id)
+
+    def soft_delete(self, agency_id: str, client_id: str, *, actor_uid: str) -> None:
+        self.require(agency_id, client_id)
+        self._bucket(agency_id)[client_id].update(
+            {"isDeleted": True, "deletedAt": server_now(), "deletedBy": actor_uid}
+        )
+
+    def restore(self, agency_id: str, client_id: str) -> None:
+        self.require(agency_id, client_id)
+        self._bucket(agency_id)[client_id].update(
+            {"isDeleted": False, "deletedAt": None, "deletedBy": None}
+        )
+
+    def list(
+        self,
+        agency_id: str,
+        *,
+        status: str | None = None,
+        q: str | None = None,
+        include_deleted: bool = False,
+        cursor: str | None = None,
+        limit: int = 25,
+    ) -> tuple[list[Any], str | None]:
+        from app.models.client import Client
+
+        rows = list(self._bucket(agency_id).values())
+        if not include_deleted:
+            rows = [r for r in rows if not r.get("isDeleted")]
+        if status:
+            rows = [r for r in rows if r.get("status") == status]
+        if q:
+            rows = [r for r in rows if r.get("nameLower", "").startswith(q.lower())]
+            rows.sort(key=lambda r: r.get("nameLower", ""))
+            return [Client.from_record(_id_of(self._bucket(agency_id), r), r) for r in rows[:limit]], None
+        rows.sort(key=lambda r: r.get("createdAt") or server_now(), reverse=True)
+        start = 0
+        if cursor:
+            import base64
+
+            last_id = base64.urlsafe_b64decode(cursor.encode()).decode()
+            for i, r in enumerate(rows):
+                if _id_of(self._bucket(agency_id), r) == last_id:
+                    start = i + 1
+                    break
+        page = rows[start : start + limit]
+        items = [Client.from_record(_id_of(self._bucket(agency_id), r), r) for r in page]
+        next_cursor = None
+        if len(page) == limit and start + limit < len(rows):
+            import base64
+
+            next_cursor = base64.urlsafe_b64encode(
+                _id_of(self._bucket(agency_id), page[-1]).encode()
+            ).decode()
+        return items, next_cursor
+
+    def count_active(self, agency_id: str) -> int:
+        return sum(1 for r in self._bucket(agency_id).values() if not r.get("isDeleted"))
+
+
+def _id_of(bucket: dict[str, dict[str, Any]], record: dict[str, Any]) -> str:
+    for key, value in bucket.items():
+        if value is record:
+            return key
+    return "unknown"
+
+
+class FakeServiceRepository:
+    """In-memory ServiceRepository: {agency_id: {service_id: record}}."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self.store.setdefault(agency_id, {})
+
+    def create(self, agency_id: str, data: dict[str, Any], *, service_id: str) -> Any:
+        from app.models.service import Service
+
+        now = server_now()
+        record = {
+            **data,
+            "agencyId": agency_id,
+            "createdAt": now,
+            "updatedAt": now,
+            "isDeleted": False,
+            "schemaVersion": SCHEMA_VERSION,
+        }
+        self._bucket(agency_id)[service_id] = record
+        return Service.from_record(service_id, record)
+
+    def get(self, agency_id: str, service_id: str) -> Any:
+        from app.models.service import Service
+
+        rec = self._bucket(agency_id).get(service_id)
+        return Service.from_record(service_id, rec) if rec else None
+
+    def require(self, agency_id: str, service_id: str) -> Any:
+        found = self.get(agency_id, service_id)
+        if found is None:
+            raise AppError("SERVICE_NOT_FOUND", "Service not found.", 404)
+        return found
+
+    def update(self, agency_id: str, service_id: str, changes: dict[str, Any]) -> Any:
+        self.require(agency_id, service_id)
+        self._bucket(agency_id)[service_id].update({**changes, "updatedAt": server_now()})
+        return self.get(agency_id, service_id)
+
+    def soft_delete(self, agency_id: str, service_id: str) -> None:
+        self.require(agency_id, service_id)
+        self._bucket(agency_id)[service_id].update({"isDeleted": True})
+
+    def list(
+        self,
+        agency_id: str,
+        *,
+        status: str | None = None,
+        include_deleted: bool = False,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> tuple[list[Any], str | None]:
+        from app.models.service import Service
+
+        rows = list(self._bucket(agency_id).values())
+        if not include_deleted:
+            rows = [r for r in rows if not r.get("isDeleted")]
+        if status:
+            rows = [r for r in rows if r.get("status") == status]
+        rows.sort(key=lambda r: r.get("createdAt") or server_now(), reverse=True)
+        page = rows[:limit]
+        items = [Service.from_record(_id_of(self._bucket(agency_id), r), r) for r in page]
+        return items, None

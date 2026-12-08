@@ -17,6 +17,9 @@ import {
   LoadingBlock,
   PageError
 } from "@/components/shell/DashboardShell";
+import { AdminNav } from "@/components/shell/AdminNav";
+import { Link } from "react-router-dom";
+import { ROUTES } from "@/lib/routes";
 
 const JOB_ROLES = [
   "Graphic Designer",
@@ -200,6 +203,14 @@ export default function AdminHome() {
     queryKey: ["agency"],
     queryFn: () => api<MeResponse["agency"]>("/agencies/me")
   });
+  const servicesQ = useQuery({
+    queryKey: ["services"],
+    queryFn: () => api<Paged<{ id: string }>>("/services?limit=50")
+  });
+  const clientsQ = useQuery({
+    queryKey: ["clients"],
+    queryFn: () => api<Paged<{ id: string }>>("/clients?limit=50")
+  });
   const employeesQ = useQuery({
     queryKey: ["employees"],
     queryFn: () => api<Paged<{ uid: string; email: string; displayName: string | null; jobTitle: string | null; role: string; status: string }>>(
@@ -207,7 +218,7 @@ export default function AdminHome() {
     )
   });
 
-  const steps = [
+  const steps: { done: boolean; title: string; detail: string; soon?: boolean; to?: string }[] = [
     {
       done: !!me?.agency,
       title: "Workspace created",
@@ -219,21 +230,22 @@ export default function AdminHome() {
       detail: "Use the invite panel to add a team member."
     },
     {
-      done: false,
+      done: (servicesQ.data?.items.length ?? 0) > 0,
       title: "Add your service catalog",
-      detail: "Default services arrive in the next build phase.",
-      soon: true
+      detail: "Define what your agency sells.",
+      to: ROUTES.adminServices
     },
     {
-      done: false,
+      done: (clientsQ.data?.items.length ?? 0) > 0,
       title: "Add your first client",
-      detail: "Client management arrives in the next build phase.",
-      soon: true
+      detail: "Client accounts with status and brand kits.",
+      to: ROUTES.adminClients
     }
   ];
 
   return (
     <DashboardShell workspaceLabel={agencyQ.data?.name || me?.agency?.name || "Agency dashboard"}>
+      <AdminNav />
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
@@ -269,8 +281,14 @@ export default function AdminHome() {
                 <p
                   className={`text-sm font-medium ${s.done ? "text-slate-400 line-through" : "text-slate-800 dark:text-slate-200"}`}
                 >
-                  {s.title}
-                  {s.soon && (
+                  {"to" in s && s.to && !s.done ? (
+                    <Link to={s.to} className="text-brand-700 underline dark:text-brand-300">
+                      {s.title}
+                    </Link>
+                  ) : (
+                    s.title
+                  )}
+                  {"soon" in s && s.soon && (
                     <Badge variant="neutral" className="ml-2">
                       next phase
                     </Badge>
@@ -337,10 +355,24 @@ export default function AdminHome() {
             title="Overview command center"
             detail="Live team board, charts and alerts — built on real aggregates in the next phase."
           />
-          <ComingSoonCard
-            title="Clients"
-            detail="Add clients, brand kits, assigned teams and Live Links."
-          />
+          <Link to={ROUTES.adminClients} className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700">
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200">Clients</h3>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                Add clients, brand kits, assigned teams and Live Links.
+              </p>
+            </div>
+            <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
+          </Link>
+          <Link to={ROUTES.adminServices} className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700">
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200">Services</h3>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                Your catalogue with rates — feeds tasks and reports.
+              </p>
+            </div>
+            <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
+          </Link>
           <ComingSoonCard
             title="Tasks & Kanban"
             detail="Drag-and-drop boards, statuses, revisions and checklists."

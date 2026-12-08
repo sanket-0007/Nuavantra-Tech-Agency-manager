@@ -13,6 +13,8 @@ class Permission(StrEnum):
     EMPLOYEES_UPDATE = "employees:update"
     CLIENTS_READ = "clients:read"
     CLIENTS_WRITE = "clients:write"
+    SERVICES_READ = "services:read"
+    SERVICES_WRITE = "services:write"
     TASKS_READ = "tasks:read"
     TASKS_WRITE = "tasks:write"
     APPROVALS_WRITE = "approvals:write"
@@ -41,6 +43,7 @@ EMPLOYEE_DEFAULT_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.AGENCY_READ,
         Permission.EMPLOYEES_READ,
         Permission.CLIENTS_READ,
+        Permission.SERVICES_READ,
         Permission.TASKS_READ,
         Permission.TASKS_WRITE,
         Permission.METRICS_READ,

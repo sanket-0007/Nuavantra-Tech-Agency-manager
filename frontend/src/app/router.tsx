@@ -13,6 +13,9 @@ const VerifyEmailPage = lazy(() => import("@/features/auth/VerifyEmailPage"));
 const ForgotPasswordPage = lazy(() => import("@/features/auth/ForgotPasswordPage"));
 const JoinPage = lazy(() => import("@/features/auth/JoinPage"));
 const AdminHome = lazy(() => import("@/features/admin/AdminHome"));
+const ClientsPage = lazy(() => import("@/features/admin/ClientsPage"));
+const ServicesPage = lazy(() => import("@/features/admin/ServicesPage"));
+const EmployeeClientsPage = lazy(() => import("@/features/employee/EmployeeClientsPage"));
 const EmployeeHome = lazy(() => import("@/features/employee/EmployeeHome"));
 const SuperAdminHome = lazy(() => import("@/features/superadmin/SuperAdminHome"));
 const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
@@ -45,10 +48,34 @@ export function AppRouter() {
               }
             />
             <Route
+              path={ROUTES.adminClients}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <ClientsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.adminServices}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <ServicesPage />
+                </RequireRole>
+              }
+            />
+            <Route
               path={ROUTES.employee}
               element={
                 <RequireRole role="employee">
                   <EmployeeHome />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.employeeClients}
+              element={
+                <RequireRole role="employee">
+                  <EmployeeClientsPage />
                 </RequireRole>
               }
             />

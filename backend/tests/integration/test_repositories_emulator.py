@@ -306,3 +306,95 @@ class TestPlatformRepository:
         col.document(_uniq("c")).set({"isDeleted": False})
         col.document(_uniq("c")).set({"isDeleted": True})
         assert repo.count_clients(aid) == 2
+
+
+# ------------------------------------------------- clients (Phase 2 batch B)
+
+
+class TestClientRepository:
+    def test_crud_roundtrip_and_tenant_isolation(self, db):
+        from app.repositories.clients import ClientRepository
+
+        repo = ClientRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        cid = _uniq("c")
+        created = repo.create(
+            agency, {"name": "Acme", "nameLower": "acme", "status": "active",
+                     "ownerId": None, "brandKit": {}, "notes": ""},
+            client_id=cid,
+        )
+        assert created.id == cid
+        got = repo.require(agency, cid)
+        assert got.name == "Acme"
+        # other agency cannot see it
+        assert repo.get(other, cid) is None
+        # update
+        repo.update(agency, cid, {"status": "on_hold", "nameLower": "acme"})
+        assert repo.require(agency, cid).status == "on_hold"
+        # soft delete hides from list but not from require
+        repo.soft_delete(agency, cid, actor_uid="root")
+        assert repo.require(agency, cid).is_deleted is True
+        items, _ = repo.list(agency)
+        assert items == []
+        # restore
+        repo.restore(agency, cid)
+        items, _ = repo.list(agency)
+        assert [c.id for c in items] == [cid]
+
+    def test_status_filter_and_prefix_search(self, db):
+        from app.repositories.clients import ClientRepository
+
+        repo = ClientRepository(db)
+        agency = _uniq("ag")
+        for name, status in (("Alpha", "active"), ("Beta", "prospect"), ("Alpine", "active")):
+            repo.create(agency, {"name": name, "nameLower": name.lower(), "status": status,
+                                 "ownerId": None, "brandKit": {}, "notes": ""},
+                        client_id=_uniq("c"))
+        actives, _ = repo.list(agency, status="active")
+        assert {c.name for c in actives} == {"Alpha", "Alpine"}
+        found, _ = repo.list(agency, q="alp")
+        assert {c.name for c in found} == {"Alpha", "Alpine"}
+
+    def test_cursor_pagination(self, db):
+        from app.repositories.clients import ClientRepository
+
+        repo = ClientRepository(db)
+        agency = _uniq("ag")
+        ids = []
+        for i in range(3):
+            cid = _uniq(f"c{i}")
+            repo.create(agency, {"name": f"Client {i}", "nameLower": f"client {i}",
+                                 "status": "active", "ownerId": None, "brandKit": {},
+                                 "notes": ""}, client_id=cid)
+            ids.append(cid)
+        page1, cursor = repo.list(agency, limit=2)
+        assert len(page1) == 2 and cursor
+        page2, cursor2 = repo.list(agency, cursor=cursor, limit=2)
+        assert len(page2) == 1 and cursor2 is None
+        assert {c.id for c in page1 + page2} == set(ids)
+
+
+# ------------------------------------------------- services (Phase 2 batch B)
+
+
+class TestServiceRepository:
+    def test_crud_and_status_filter(self, db):
+        from app.repositories.services import ServiceRepository
+
+        repo = ServiceRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        sid = _uniq("s")
+        created = repo.create(agency, {"name": "SEO", "description": "", "status": "active",
+                                       "defaultRatePerHour": 100}, service_id=sid)
+        assert created.name == "SEO"
+        assert repo.get(other, sid) is None  # tenant isolation
+        repo.update(agency, sid, {"status": "inactive"})
+        assert repo.require(agency, sid).status == "inactive"
+        active, _ = repo.list(agency, status="active")
+        assert active == []
+        repo.soft_delete(agency, sid)
+        items, _ = repo.list(agency)
+        assert items == []
+        # inactive (not deleted) still lists without status filter
+        repo2_items, _ = repo.list(agency)
+        assert repo2_items == []

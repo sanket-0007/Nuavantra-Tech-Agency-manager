@@ -24,6 +24,7 @@ os.environ.setdefault("RATE_LIMIT_AUTH_PER_MINUTE", "10")
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.v1.routers.clients import get_client_repository, get_service_repository
 from app.core.config import Settings
 from app.core.deps import (
     clear_context_cache,
@@ -40,8 +41,10 @@ from tests.fakes import (
     FakeAgencyRepository,
     FakeAuditRepository,
     FakeClaimsManager,
+    FakeClientRepository,
     FakeInviteRepository,
     FakePlatformRepository,
+    FakeServiceRepository,
     FakeTokenVerifier,
     FakeUserRepository,
     make_agency_doc,
@@ -50,7 +53,8 @@ from tests.fakes import (
 
 
 class TestEnv:
-    def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform):
+    def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
+                 clients=None, services=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -60,6 +64,8 @@ class TestEnv:
         self.invites = invites
         self.audit = audit
         self.platform = platform
+        self.clients = clients
+        self.services = services
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -114,7 +120,11 @@ def env() -> TestEnv:
     invites = FakeInviteRepository()
     audit = FakeAuditRepository()
     platform = FakePlatformRepository()
+    clients = FakeClientRepository()
+    services = FakeServiceRepository()
 
+    app.dependency_overrides[get_client_repository] = lambda: clients
+    app.dependency_overrides[get_service_repository] = lambda: services
     app.dependency_overrides[get_user_repository] = lambda: users
     app.dependency_overrides[get_agency_repository] = lambda: agencies
     app.dependency_overrides[get_invite_repository] = lambda: invites
@@ -125,7 +135,8 @@ def env() -> TestEnv:
     clear_context_cache()
 
     client = TestClient(app, raise_server_exceptions=False)
-    test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform)
+    test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
+                       clients, services)
     try:
         yield test_env
     finally:
