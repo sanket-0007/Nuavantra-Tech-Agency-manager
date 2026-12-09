@@ -194,7 +194,7 @@ class AuthService:
         now = datetime.now(UTC)
         user_fields: dict[str, Any] = {
             "email": verified.email,
-            "displayName": invite.get("displayName") or (existing or {}).get("displayName"),
+            "displayName": payload.displayName or invite.get("displayName") or (existing or {}).get("displayName"),
             "role": "employee",
             "agencyId": agency_id,
             "jobTitle": invite.get("jobTitle"),

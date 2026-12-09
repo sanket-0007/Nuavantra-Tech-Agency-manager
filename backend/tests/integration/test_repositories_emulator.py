@@ -1202,3 +1202,45 @@ class TestUserNotificationPrefs:
         assert doc is not None
         assert doc["notificationPrefs"] == {"weeklySummary": True, "overdueAlerts": False}
         assert doc["email"] == "p@example.com"
+
+
+# ------------------------------------------------------------- platform counts
+
+
+class TestPlatformRepositoryCounts:
+    def test_count_collection_group_against_real_firestore(self, db):
+        """Regression: AggregationQuery.get() nests results in google-cloud-firestore 2.x —
+        `snap[0].count` raised TypeError on the real client (fakes masked it)."""
+        from app.repositories.platform import PlatformRepository
+
+        repo = PlatformRepository(db)
+        ag = _uniq("ag")
+        for i in range(2):
+            db.collection("agencies").document(ag).collection("clients").document(f"c{i}").set(
+                {"isDeleted": False, "agencyId": ag}
+            )
+        total = repo.count_collection_group("clients")
+        assert isinstance(total, int)
+        assert total >= 2
+        with pytest.raises(ValueError):
+            repo.count_collection_group("not-a-group")
+
+    def test_settings_defaults_survive_partial_patch(self, db):
+        """First PATCH creates the settings doc — defaults must already be in
+        it, or the response drops defaultServices/defaultTemplates and the
+        settings UI crashes (e2e spec 06 regression)."""
+        from app.repositories.platform import SETTINGS_CACHE, PlatformRepository
+
+        SETTINGS_CACHE.clear()
+        repo = PlatformRepository(db)
+        first = repo.get_settings()
+        assert isinstance(first.get("defaultServices"), list)
+        assert isinstance(first.get("defaultTemplates"), list)
+
+        repo.update_settings({"manualAgencyApproval": True}, actor_uid="e2e-test")
+        after = repo.get_settings()
+        assert after["manualAgencyApproval"] is True
+        assert isinstance(after.get("defaultServices"), list)
+        assert isinstance(after.get("defaultTemplates"), list)
+        repo.update_settings({"manualAgencyApproval": False}, actor_uid="e2e-test")
+        SETTINGS_CACHE.clear()

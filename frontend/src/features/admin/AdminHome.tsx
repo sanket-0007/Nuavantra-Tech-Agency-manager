@@ -37,6 +37,7 @@ const JOB_ROLES = [
 function InvitePanel() {
   const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
   const [jobTitle, setJobTitle] = useState(JOB_ROLES[0]);
   const [created, setCreated] = useState<InviteCreated | null>(null);
   const [copied, setCopied] = useState(false);
@@ -51,11 +52,16 @@ function InvitePanel() {
     mutationFn: () =>
       api<InviteCreated>("/invites", {
         method: "POST",
-        body: { email: email.trim(), jobTitle: jobTitle === "Other" ? undefined : jobTitle }
+        body: {
+          email: email.trim(),
+          displayName: name.trim() || undefined,
+          jobTitle: jobTitle === "Other" ? undefined : jobTitle
+        }
       }),
     onSuccess: (data) => {
       setCreated(data);
       setEmail("");
+      setName("");
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["invites"] });
     },
@@ -89,7 +95,7 @@ function InvitePanel() {
       )}
 
       <form
-        className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]"
+        className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto]"
         onSubmit={(e) => {
           e.preventDefault();
           if (email.trim()) createInvite.mutate();
@@ -106,6 +112,17 @@ function InvitePanel() {
             placeholder="employee@agency.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="invite-name" className="sr-only">
+            Employee name
+          </Label>
+          <Input
+            id="invite-name"
+            placeholder="Employee name (optional)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
         </div>
         <div>

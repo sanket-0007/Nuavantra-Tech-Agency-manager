@@ -103,12 +103,12 @@ def overview(
     cutoff = (now - timedelta(seconds=PRESENCE_STALE_SECONDS)).isoformat()
     working_now = [
         p for p in presence_rows
-        if p.get("state") == "working" and str(p.get("updatedAt") or "") >= cutoff
+        if p.get("state") == "working" and _iso(p.get("updatedAt")) >= cutoff
     ]
     idle_employees = [
         p for p in presence_rows
         if p.get("state") in ("working", "paused")
-        and str(p.get("updatedAt") or "") < cutoff
+        and _iso(p.get("updatedAt")) < cutoff
     ]
 
     # employees with no report for today
@@ -177,7 +177,7 @@ def overview(
                 "clientName": client_name.get(task.client_id) if task and task.client_id else None,
                 "statusKey": task.status_key if task else None,
                 "updatedAt": row.get("updatedAt"),
-                "fresh": str(row.get("updatedAt") or "") >= cutoff,
+                "fresh": _iso(row.get("updatedAt")) >= cutoff,
             }
         )
 

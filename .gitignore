@@ -1,3 +1,7 @@
+# --- playwright e2e artifacts ---
+frontend/e2e-report/
+frontend/test-results/
+
 # --- secrets / env ---
 .env
 .env.*

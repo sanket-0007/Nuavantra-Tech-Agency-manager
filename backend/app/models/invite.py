@@ -37,6 +37,7 @@ class CreateInviteRequest(StrictModel):
 
 class AcceptInviteRequest(StrictModel):
     token: str = Field(min_length=32, max_length=256, pattern=r"^[A-Za-z0-9_\-]+$")
+    displayName: str | None = Field(default=None, max_length=120)
 
 
 class InviteCreatedResponse(StrictModel):

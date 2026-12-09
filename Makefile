@@ -1,5 +1,5 @@
 # Nuavantra Tech — one-command setup & common tasks
-.PHONY: setup install lint test test-rules test-integration dev dev-backend dev-frontend build migrate status superadmin
+.PHONY: setup install lint test test-rules test-integration test-e2e dev dev-backend dev-frontend build migrate status superadmin
 
 setup: install
 	@echo ""
@@ -28,6 +28,11 @@ test-rules:
 # Repository integration tests against the Firestore emulator (no Java required)
 test-integration:
 	cd backend && ../frontend/node_modules/.bin/fireemu exec --firebase-json ../firebase/firebase.json --project nuavantra-test --only firestore -- .venv/bin/pytest -q -m integration
+
+# Full e2e (Playwright) against local emulators: auth+firestore via fireemu,
+# backend :8000, vite :5173. Pass specs with ARGS=… (defaults to all e2e/ specs).
+test-e2e:
+	cd frontend && bash e2e/run.sh $(ARGS)
 
 dev:
 	@make -j2 dev-backend dev-frontend

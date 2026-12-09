@@ -29,6 +29,7 @@ class AcceptInvitePayload(StrictModel):
     """Alias kept for OpenAPI clarity; same shape as models.invite.AcceptInviteRequest."""
 
     token: str = Field(min_length=32, max_length=256, pattern=r"^[A-Za-z0-9_\-]+$")
+    displayName: str | None = Field(default=None, max_length=120)
 
 
 class MeResponse(StrictModel):

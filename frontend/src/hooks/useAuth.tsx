@@ -48,7 +48,7 @@ interface AuthContextValue {
     displayName?: string;
     website?: string;
   }) => Promise<MeResponse>;
-  acceptInvite: (token: string) => Promise<MeResponse>;
+  acceptInvite: (token: string, displayName?: string) => Promise<MeResponse>;
   challengeMfa: (code: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -156,6 +156,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
       setMe(data);
       setMeError(null);
+      // The backend just wrote custom claims — mint a FRESH token so both the
+      // in-memory claims and the persisted token carry the new role (otherwise
+      // a page reload lands back on "Complete your agency setup").
+      await getFirebaseAuth().currentUser?.getIdToken(true);
       await applyIdToken(getFirebaseAuth().currentUser);
       return data;
     },
@@ -163,13 +167,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const acceptInvite = useCallback(
-    async (token: string) => {
+    async (token: string, displayName?: string) => {
       const data = await api<MeResponse>(
         "/auth/accept-invite",
-        { method: "POST", body: { token }, forceRefresh: true }
+        { method: "POST", body: { token, displayName: displayName || null }, forceRefresh: true }
       );
       setMe(data);
       setMeError(null);
+      // Same as register-agency: claims were just written server-side.
+      await getFirebaseAuth().currentUser?.getIdToken(true);
       await applyIdToken(getFirebaseAuth().currentUser);
       return data;
     },

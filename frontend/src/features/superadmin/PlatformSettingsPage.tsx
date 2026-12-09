@@ -258,7 +258,7 @@ export default function PlatformSettingsPage() {
                 id="default-services"
                 label="One service per line"
                 hint="Trimmed, unique, 1–160 chars each, up to 20 items."
-                values={s.defaultServices}
+                values={s.defaultServices ?? []}
                 saving={patch.isPending}
                 onSave={(lines) => patch.mutate({ defaultServices: lines })}
               />
@@ -278,7 +278,7 @@ export default function PlatformSettingsPage() {
                 id="default-templates"
                 label="One template per line"
                 hint="Trimmed, unique, 1–160 chars each, up to 20 items."
-                values={s.defaultTemplates}
+                values={s.defaultTemplates ?? []}
                 saving={patch.isPending}
                 onSave={(lines) => patch.mutate({ defaultTemplates: lines })}
               />

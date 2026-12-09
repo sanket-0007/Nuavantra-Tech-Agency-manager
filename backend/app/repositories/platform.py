@@ -23,20 +23,31 @@ class PlatformRepository:
         cached = SETTINGS_CACHE.get("global")
         if cached is not None:
             return cached
-        snap = self._db.collection("platformSettings").document("global").get()
-        doc = snap.to_dict() if snap.exists else None
-        if doc is None:
-            doc = {
-                "id": "global",
-                "manualAgencyApproval": False,
-                "signupsEnabled": True,
-                "maintenanceBannerEnabled": False,
-                "maintenanceBannerMessage": "",
-                "usageWarningThresholdPct": 80,
-                "defaultServices": [],
-                "defaultTemplates": [],
-                "schemaVersion": SCHEMA_VERSION,
-            }
+        ref = self._db.collection("platformSettings").document("global")
+        snap = ref.get()
+        stored = snap.to_dict() if snap.exists else None
+        # Defaults live only in code until the doc exists; persist them so the
+        # first partial PATCH (which creates the doc) cannot drop these keys —
+        # a missing defaultServices/defaultTemplates crashes the settings UI.
+        defaults: dict[str, Any] = {
+            "id": "global",
+            "manualAgencyApproval": False,
+            "signupsEnabled": True,
+            "maintenanceBannerEnabled": False,
+            "maintenanceBannerMessage": "",
+            "usageWarningThresholdPct": 80,
+            "defaultServices": [],
+            "defaultTemplates": [],
+            "schemaVersion": SCHEMA_VERSION,
+        }
+        if stored is None:
+            doc = defaults
+            ref.set(doc)
+        elif any(key not in stored for key in defaults):
+            doc = {**defaults, **stored}
+            ref.set(doc, merge=True)
+        else:
+            doc = stored
         SETTINGS_CACHE.set("global", doc)
         return doc
 
@@ -72,7 +83,18 @@ class PlatformRepository:
         if name not in ("clients", "tasks"):
             raise ValueError(f"unsupported collection group: {name}")
         snap = self._db.collection_group(name).count().get()
-        return int(snap[0].count) if snap else 0
+        # google-cloud-firestore 2.x returns QueryResultsList[list[AggregationResult]]
+        # (one inner list per result stream); older versions returned a flat list.
+        results = [
+            r for chunk in snap for r in (chunk if isinstance(chunk, list) else [chunk])
+        ]
+        if not results:
+            return 0
+        first = results[0]
+        value = getattr(first, "value", None)
+        if value is None:
+            value = getattr(first, "count", None)
+        return int(value) if value is not None else 0
 
     def bump_usage(self, date: str, *, requests: int, reads: int, writes: int) -> None:
         """Increment today's own counters (buffered by the usage flusher)."""

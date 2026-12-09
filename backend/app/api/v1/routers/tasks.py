@@ -393,6 +393,7 @@ def update_task(
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
     board_repo: BoardRepository = Depends(get_board_repository),
+    notifications=Depends(get_notification_repository),
     audit=Depends(get_audit_repository),
     stats_repo=Depends(get_stats_repository),
 ) -> dict:
@@ -419,6 +420,20 @@ def update_task(
                                              before=before, after=updated)
     _audit(audit, ctx, action="task.updated", target_id=task_id,
            changes={k: ("-", str(v)) for k, v in changes.items()})
+    # Assignee via PATCH must behave like POST /assign: notify the new owner
+    # (e2e spec 07 — the task dialog assigns through PATCH).
+    if "assigneeUid" in changes:
+        target = changes["assigneeUid"]
+        if target and target != before.assignee_uid and target != ctx.verified.uid:
+            notifications.create(
+                scope,
+                recipient_id=target,
+                type="task.assigned",
+                title=f"{ctx.verified.email or 'Someone'} assigned you: {updated.title}",
+                body=f"Priority {updated.priority} · due {updated.due_date or '—'}",
+                link="/employee/tasks",
+                actor_uid=ctx.verified.uid,
+            )
     return _task_out(updated)
 
 
@@ -498,6 +513,7 @@ def bulk_assign(
     payload: BulkAssign,
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
+    notifications=Depends(get_notification_repository),
     audit=Depends(get_audit_repository),
     stats_repo=Depends(get_stats_repository),
 ) -> dict:
@@ -510,9 +526,25 @@ def bulk_assign(
         actor_uid=ctx.verified.uid,
     )
     for tid in updated:
+        after = repo.get(scope, tid)
         stats_repo.apply_task_change(scope,
                                      before=before_map.get(tid),
-                                     after=repo.get(scope, tid))
+                                     after=after)
+        if (
+            payload.assigneeUid
+            and payload.assigneeUid != ctx.verified.uid
+            and (before_map.get(tid) is None or before_map[tid].assignee_uid != payload.assigneeUid)
+            and after is not None
+        ):
+            notifications.create(
+                scope,
+                recipient_id=payload.assigneeUid,
+                type="task.assigned",
+                title=f"{ctx.verified.email or 'Someone'} assigned you: {after.title}",
+                body=f"Priority {after.priority} · due {after.due_date or '—'}",
+                link="/employee/tasks",
+                actor_uid=ctx.verified.uid,
+            )
     _audit(audit, ctx, action="task.bulk_assigned", target_id="batch",
            changes={"count": (0, len(updated)), "assigneeUid": ("-", str(payload.assigneeUid))})
     return {"updated": updated, "count": len(updated)}

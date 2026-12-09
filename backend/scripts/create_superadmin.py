@@ -37,6 +37,19 @@ def main() -> int:
         action="store_true",
         help="Also remove superAdmin claims from other users of this project",
     )
+    parser.add_argument(
+        "--create-with-password",
+        default=None,
+        metavar="PASSWORD",
+        help="If no Auth user exists yet, create one (email verified) with this password. "
+        "Intended for local/emulator bootstrap; prefer the normal signup flow in production.",
+    )
+    parser.add_argument(
+        "--enroll-totp",
+        action="store_true",
+        help="Enroll and verify a TOTP secret now (prints the secret once) so the "
+        "superAdmin can sign in without a browser setup step.",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -51,11 +64,16 @@ def main() -> int:
     try:
         user = auth.get_user_by_email(email)
     except Exception:
-        print(
-            f"ERROR: no Firebase Auth user with email {email!r}.\n"
-            "Sign up through the normal flow first (verify the email), then re-run this script."
+        if not args.create_with_password:
+            print(
+                f"ERROR: no Firebase Auth user with email {email!r}.\n"
+                "Sign up through the normal flow first (verify the email), then re-run this script."
+            )
+            return 1
+        user = auth.create_user(
+            email=email, password=args.create_with_password, email_verified=True
         )
-        return 1
+        print(f"  created verified Auth user {email!r} (--create-with-password)")
 
     if not user.email_verified:
         print("ERROR: email is not verified for this user. Verify it first.")
@@ -113,6 +131,25 @@ def main() -> int:
             "schemaVersion": 1,
         }
     )
+
+    if args.enroll_totp:
+        import pyotp
+
+        from app.core.deps import get_audit_repository, get_user_repository
+        from app.services.mfa_service import MfaService
+
+        mfa = MfaService(get_user_repository(), get_audit_repository())
+        setup = mfa.setup(uid=user.uid, role="superAdmin", agency_id=None)
+        mfa.verify(
+            uid=user.uid,
+            role="superAdmin",
+            agency_id=None,
+            code=pyotp.TOTP(setup.secret).now(),
+        )
+        # Leave the session "not fresh" so the FIRST login still exercises the
+        # MFA gate (the gate's challenge is what marks it fresh).
+        get_user_repository().update(user.uid, {"mfaVerifiedAt": None})
+        print(f"  TOTP enrolled. SECRET={setup.secret}")
 
     print(f"\nOK: {email} is now superAdmin in project {project}.")
     print("Next steps:")

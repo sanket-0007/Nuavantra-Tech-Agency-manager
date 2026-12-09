@@ -15,6 +15,7 @@ import { AuthShell } from "./AuthShell";
 import { PasswordStrength } from "./PasswordStrength";
 
 const INVITE_KEY = "nt-pending-invite";
+const NAME_KEY = "nt-pending-name";
 
 const schema = z
   .object({
@@ -78,8 +79,10 @@ export default function JoinPage() {
     setBusy(true);
     setFormError(null);
     try {
-      await acceptInvite(token);
+      const typedName = sessionStorage.getItem(NAME_KEY) || "";
+      await acceptInvite(token, typedName);
       sessionStorage.removeItem(INVITE_KEY);
+      sessionStorage.removeItem(NAME_KEY);
       navigate(ROUTES.employee, { replace: true });
     } catch (e) {
       const code =
@@ -99,6 +102,7 @@ export default function JoinPage() {
     setBusy(true);
     setFormError(null);
     try {
+      if (values.displayName) sessionStorage.setItem(NAME_KEY, values.displayName);
       let current = user;
       if (!current) {
         try {
