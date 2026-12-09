@@ -54,6 +54,7 @@ class AgencySummary(StrictModel):
     logoUrl: str | None = None
     createdAt: datetime | None = None
     customStatuses: list[str] = Field(default_factory=list)
+    deletionRequestedAt: datetime | None = None
     limits: AgencyLimits = Field(default_factory=AgencyLimits)
 
     @classmethod
@@ -68,6 +69,7 @@ class AgencySummary(StrictModel):
             logoUrl=doc.get("logoUrl"),
             createdAt=doc.get("createdAt"),
             customStatuses=list(doc.get("customStatuses") or []),
+            deletionRequestedAt=doc.get("deletionRequestedAt"),
             limits=AgencyLimits(
                 **{k: limits[k] for k in ("maxEmployees", "maxClients") if k in limits}
             ),

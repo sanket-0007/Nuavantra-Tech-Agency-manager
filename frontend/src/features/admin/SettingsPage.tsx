@@ -11,11 +11,13 @@ import {
   Bell,
   CalendarClock,
   CheckCircle2,
+  Download,
   KeyRound,
   LayoutTemplate,
   Link2,
   Save,
   ShieldCheck,
+  Trash2,
   UsersRound,
   Wrench
 } from "lucide-react";
@@ -25,7 +27,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { api, ApiError } from "@/lib/api";
+import { getFirebaseAuth } from "@/lib/firebase";
 import { ROUTES } from "@/lib/routes";
+import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
 interface AgencySettings {
@@ -37,6 +41,7 @@ interface AgencySettings {
   logoUrl: string | null;
   createdAt: string | null;
   customStatuses: string[];
+  deletionRequestedAt: string | null;
 }
 
 interface SessionInfo {
@@ -98,6 +103,17 @@ function SectionHead({
       </div>
     </div>
   );
+}
+
+function triggerDownload(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export function SettingsPage() {
@@ -250,6 +266,101 @@ export function SettingsPage() {
       setMfaError(e instanceof ApiError ? e.message : "That code did not work — try again.");
     } finally {
       setMfaBusy(false);
+    }
+  };
+
+  // ---------------------------------------------------------- data export
+  const [exportFormat, setExportFormat] = useState<"json" | "csv" | "self" | null>(null);
+  const [exportPassword, setExportPassword] = useState("");
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+
+  const runExport = async () => {
+    if (!exportFormat) return;
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      const auth = getFirebaseAuth();
+      const user = auth.currentUser;
+      if (!user?.email) throw new Error("You are not signed in.");
+      // §17.5 re-authentication: prove the password, then force-refresh so
+      // the backend sees a fresh auth_time claim.
+      await reauthenticateWithCredential(
+        user,
+        EmailAuthProvider.credential(user.email, exportPassword)
+      );
+      const path = exportFormat === "self" ? "/export/self" : "/export/agency";
+      const res = await api<{
+        filename: string;
+        data?: Record<string, unknown>;
+        files?: { name: string; content: string }[];
+      }>(path, {
+        method: "POST",
+        body: exportFormat === "self" ? {} : { format: exportFormat },
+        forceRefresh: true
+      });
+      if (exportFormat === "csv") {
+        for (const file of res.files ?? []) {
+          triggerDownload(
+            file.name,
+            new Blob([file.content], { type: "text/csv;charset=utf-8" })
+          );
+        }
+      } else {
+        triggerDownload(
+          res.filename,
+          new Blob([JSON.stringify(res.data ?? res, null, 2)], {
+            type: "application/json"
+          })
+        );
+      }
+      setExportFormat(null);
+      setExportPassword("");
+    } catch (e) {
+      const msg =
+        e instanceof ApiError
+          ? e.message
+          : e instanceof Error
+            ? e.message
+            : "Export failed.";
+      setExportError(msg);
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  // ------------------------------------------------------- deletion request
+  const [confirmName, setConfirmName] = useState("");
+  const [deletionBusy, setDeletionBusy] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
+
+  const requestDeletion = async () => {
+    setDeletionBusy(true);
+    setDeletionError(null);
+    try {
+      await api("/agencies/me/deletion-request", {
+        method: "POST",
+        body: { confirmName }
+      });
+      setConfirmName("");
+      await qc.invalidateQueries({ queryKey: ["agency"] });
+    } catch (e) {
+      setDeletionError(e instanceof ApiError ? e.message : "Request failed.");
+    } finally {
+      setDeletionBusy(false);
+    }
+  };
+
+  const cancelDeletion = async () => {
+    setDeletionBusy(true);
+    setDeletionError(null);
+    try {
+      await api("/agencies/me/deletion-request", { method: "DELETE" });
+      await qc.invalidateQueries({ queryKey: ["agency"] });
+    } catch (e) {
+      setDeletionError(e instanceof ApiError ? e.message : "Cancel failed.");
+    } finally {
+      setDeletionBusy(false);
     }
   };
 
@@ -691,6 +802,160 @@ export function SettingsPage() {
                 </p>
               </div>
             )
+          )}
+        </Card>
+
+        {/* --------------------------------------------------- data export */}
+        <Card data-testid="settings-export">
+          <SectionHead
+            icon={Download}
+            title="Data export"
+            description="Download everything in this agency (JSON or per-collection CSV). Requires your password."
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setExportFormat("json");
+                setExportError(null);
+              }}
+              data-testid="export-json"
+            >
+              <Download className="h-4 w-4" /> Export JSON
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setExportFormat("csv");
+                setExportError(null);
+              }}
+              data-testid="export-csv"
+            >
+              <Download className="h-4 w-4" /> Export CSV
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="export-self"
+              onClick={() => {
+                setExportFormat("self");
+                setExportError(null);
+              }}
+            >
+              Download my data
+            </Button>
+          </div>
+
+          {exportFormat && (
+            <div className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800" data-testid="export-modal">
+              <p className="text-sm font-medium">
+                Confirm your password to export{" "}
+                {exportFormat === "self" ? "your personal data" : exportFormat.toUpperCase()}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                For your security, exports require re-authentication.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="Password"
+                  value={exportPassword}
+                  onChange={(e) => setExportPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void runExport();
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  data-testid="export-password"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => void runExport()}
+                  disabled={exportBusy || !exportPassword}
+                  data-testid="export-confirm"
+                >
+                  {exportBusy ? "Exporting…" : "Confirm & download"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setExportFormat(null);
+                    setExportPassword("");
+                    setExportError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+              {exportError && (
+                <p className="mt-2 text-xs text-rose-600" data-testid="export-error">
+                  {exportError}
+                </p>
+              )}
+            </div>
+          )}
+          {exportBusy && !exportFormat && (
+            <p className="mt-2 text-xs text-slate-500">Working…</p>
+          )}
+        </Card>
+
+        {/* ---------------------------------------------------- danger zone */}
+        <Card data-testid="settings-danger">
+          <SectionHead
+            icon={Trash2}
+            title="Danger zone"
+            description="Request agency deletion. Nothing is deleted automatically — the request goes to platform review."
+          />
+          {loaded?.deletionRequestedAt ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant="danger">Deletion requested</Badge>
+              <span className="text-xs text-slate-500">
+                Requested {formatDateTime(loaded.deletionRequestedAt)}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void cancelDeletion()}
+                disabled={deletionBusy}
+                data-testid="cancel-deletion"
+              >
+                Withdraw request
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <label className="block text-sm">
+                <span className="text-slate-600 dark:text-slate-300">
+                  Type the agency name to confirm
+                </span>
+                <input
+                  value={confirmName}
+                  placeholder={loaded?.name ?? "Agency name"}
+                  onChange={(e) => setConfirmName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  data-testid="deletion-confirm"
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => void requestDeletion()}
+                disabled={deletionBusy || confirmName !== loaded?.name}
+                data-testid="request-deletion"
+              >
+                {deletionBusy ? "Submitting…" : "Request deletion"}
+              </Button>
+              {deletionError && (
+                <p className="text-xs text-rose-600" data-testid="deletion-error">
+                  {deletionError}
+                </p>
+              )}
+            </div>
+          )}
+          {loaded?.deletionRequestedAt && deletionError && (
+            <p className="mt-2 text-xs text-rose-600">{deletionError}</p>
           )}
         </Card>
       </div>

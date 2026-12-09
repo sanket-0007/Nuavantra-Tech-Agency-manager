@@ -33,6 +33,17 @@ class MonthlyReportRepository:
             .document(f"{client_id}_{month}")
         )
 
+    def list_plans(self, agency_id: str) -> list[dict[str, Any]]:
+        """All stored plans for one agency (data export, §17.5)."""
+        validate_doc_id(agency_id, field="agencyId")
+        snap = (
+            self._db.collection("agencies")
+            .document(agency_id)
+            .collection("monthlyReports")
+            .stream()
+        )
+        return [d.to_dict() for d in snap]
+
     def get_plan(self, agency_id: str, client_id: str, month: str) -> str:
         snap = self._doc(agency_id, client_id, month).get()
         if not snap.exists:

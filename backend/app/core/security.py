@@ -20,6 +20,9 @@ class VerifiedUser:
     role: str | None
     agency_id: str | None
     disabled: bool = False
+    # Firebase `auth_time` claim: when the credential was last presented
+    # (sign-in / reauthenticate). Used for re-auth-gated actions (§17.5).
+    auth_time: float | None = None
 
 
 class TokenVerifier(Protocol):
@@ -51,6 +54,7 @@ class FirebaseAuthVerifier:
         agency_id = claims.get("agencyId")
         if role is not None and role not in VALID_ROLES:
             raise AppError("INVALID_TOKEN", "Authentication failed.", 401)
+        auth_time = claims.get("auth_time")
         return VerifiedUser(
             uid=claims["uid"],
             email=claims.get("email"),
@@ -58,6 +62,7 @@ class FirebaseAuthVerifier:
             role=role,
             agency_id=agency_id,
             disabled=bool(claims.get("disabled", False)),
+            auth_time=float(auth_time) if auth_time is not None else None,
         )
 
 

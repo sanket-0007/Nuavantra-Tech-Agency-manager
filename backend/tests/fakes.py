@@ -270,6 +270,10 @@ class FakeMonthlyReportRepository:
     def _key(self, agency_id: str, client_id: str, month: str) -> str:
         return f"{agency_id}/{client_id}_{month}"
 
+    def list_plans(self, agency_id: str) -> list[dict[str, Any]]:
+        prefix = f"{agency_id}/"
+        return [rec for key, rec in self._docs.items() if key.startswith(prefix)]
+
     def get_plan(self, agency_id: str, client_id: str, month: str) -> str:
         rec = self._docs.get(self._key(agency_id, client_id, month))
         return str(rec.get("plan") or "") if rec else ""
@@ -473,6 +477,8 @@ class FakeTokenVerifier:
         agency_id: str | None = None,
         disabled: bool = False,
     ) -> str:
+        import time as _time
+
         token = f"test-token-{uid}-{len(self.tokens) + 1}"
         self.tokens[token] = VerifiedUser(
             uid=uid,
@@ -481,8 +487,25 @@ class FakeTokenVerifier:
             role=role,
             agency_id=agency_id,
             disabled=disabled,
+            # fresh credential by default — re-auth-gated routes accept it
+            auth_time=_time.time(),
         )
         return token
+
+    def set_auth_time(self, token: str, seconds_ago: float | None) -> None:
+        """Simulate an old (or missing) credential for re-auth tests."""
+        import time as _time
+
+        user = self.tokens[token]
+        self.tokens[token] = VerifiedUser(
+            uid=user.uid,
+            email=user.email,
+            email_verified=user.email_verified,
+            role=user.role,
+            agency_id=user.agency_id,
+            disabled=user.disabled,
+            auth_time=None if seconds_ago is None else _time.time() - seconds_ago,
+        )
 
     def set_claims_for(self, token: str, role: str | None, agency_id: str | None) -> None:
         user = self.tokens[token]
@@ -493,6 +516,7 @@ class FakeTokenVerifier:
             role=role,
             agency_id=agency_id,
             disabled=user.disabled,
+            auth_time=user.auth_time,
         )
 
     def verify(self, token: str, *, check_revoked: bool = False) -> VerifiedUser:

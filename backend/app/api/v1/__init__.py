@@ -12,6 +12,7 @@ from app.api.v1.routers import (
     client_reports,
     clients,
     employees,
+    export,
     finance,
     health,
     invites,
@@ -30,6 +31,7 @@ api_router.include_router(auth.router)
 api_router.include_router(invites.router)
 api_router.include_router(employees.router)
 api_router.include_router(clients.router)
+api_router.include_router(export.router)
 api_router.include_router(finance.router)
 api_router.include_router(client_reports.router)
 api_router.include_router(tasks.router)

@@ -20,6 +20,21 @@ vi.mock("@/lib/api", () => ({
   }
 }));
 
+const reauthMock = vi.hoisted(() => vi.fn());
+
+vi.mock("firebase/auth", () => ({
+  EmailAuthProvider: { credential: (email: string, password: string) => ({ email, password }) },
+  reauthenticateWithCredential: reauthMock
+}));
+
+vi.mock("@/lib/firebase", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/firebase")>();
+  return {
+    ...actual,
+    getFirebaseAuth: () => ({ currentUser: { email: "ada@x.com" } })
+  };
+});
+
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
     me: {
@@ -40,6 +55,7 @@ const agency = {
   logoUrl: null,
   createdAt: "2026-01-01T00:00:00Z",
   customStatuses: ["Lead", "Onboarding"],
+  deletionRequestedAt: null as string | null,
   limits: { maxEmployees: 5, maxClients: 10 }
 };
 
@@ -62,8 +78,30 @@ const prefs = {
   weeklySummary: true
 };
 
-function routeMock(path: string) {
-  if (path.startsWith("/agencies/me")) return Promise.resolve(agency);
+let agencyState = { ...agency };
+
+function routeMock(path: string, opts?: { method?: string; body?: unknown }) {
+  if (path.startsWith("/agencies/me/deletion-request")) {
+    if (opts?.method === "DELETE") {
+      agencyState = { ...agencyState, deletionRequestedAt: null };
+      return Promise.resolve({ status: "cancelled" });
+    }
+    agencyState = { ...agencyState, deletionRequestedAt: "2026-12-09T07:00:00Z" };
+    return Promise.resolve({ status: "pending", requestedAt: "2026-12-09T07:00:00Z" });
+  }
+  if (path.startsWith("/agencies/me")) return Promise.resolve(agencyState);
+  if (path.startsWith("/export/agency")) {
+    return Promise.resolve({
+      filename: "nuavantra-export-ag1.json",
+      data: { agency: { id: "ag1" } }
+    });
+  }
+  if (path.startsWith("/export/self")) {
+    return Promise.resolve({
+      filename: "nuavantra-my-data-admin1.json",
+      data: { profile: { uid: "admin1" } }
+    });
+  }
   if (path.startsWith("/auth/session")) return Promise.resolve(session);
   if (path.startsWith("/auth/notification-prefs")) return Promise.resolve(prefs);
   if (path.startsWith("/auth/mfa/setup")) {
@@ -90,7 +128,12 @@ function renderPage() {
 
 beforeEach(() => {
   apiMock.mockReset();
-  apiMock.mockImplementation((path: string, _opts?: object) => routeMock(path));
+  reauthMock.mockReset();
+  reauthMock.mockResolvedValue(undefined);
+  agencyState = { ...agency };
+  apiMock.mockImplementation(
+    (path: string, opts?: { method?: string }) => routeMock(path, opts)
+  );
 });
 
 describe("SettingsPage", () => {
@@ -201,6 +244,125 @@ describe("SettingsPage", () => {
     expect(apiMock).toHaveBeenCalledWith(
       "/auth/mfa/verify",
       expect.objectContaining({ method: "POST", body: { code: "123456" } })
+    );
+  });
+
+  it("exports JSON after password re-authentication", async () => {
+    const createObjectURL = vi.fn(() => "blob:x");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    renderPage();
+    fireEvent.click(await screen.findByTestId("export-json"));
+    const modal = await screen.findByTestId("export-modal");
+    expect(modal).toHaveTextContent("JSON");
+
+    fireEvent.change(screen.getByTestId("export-password"), {
+      target: { value: "hunter22" }
+    });
+    fireEvent.click(screen.getByTestId("export-confirm"));
+
+    await waitFor(() =>
+      expect(reauthMock).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "ada@x.com" }),
+        expect.objectContaining({ email: "ada@x.com", password: "hunter22" })
+      )
+    );
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/export/agency",
+        expect.objectContaining({
+          method: "POST",
+          body: { format: "json" },
+          forceRefresh: true
+        })
+      )
+    );
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    expect(click).toHaveBeenCalled();
+    // modal closed after success
+    expect(screen.queryByTestId("export-modal")).not.toBeInTheDocument();
+
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("blocks the export when re-authentication fails", async () => {
+    reauthMock.mockRejectedValue(new Error("Incorrect password"));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("export-csv"));
+    fireEvent.change(await screen.findByTestId("export-password"), {
+      target: { value: "wrong" }
+    });
+    fireEvent.click(screen.getByTestId("export-confirm"));
+
+    const err = await screen.findByTestId("export-error");
+    expect(err).toHaveTextContent("Incorrect password");
+    // the export endpoint was never reached
+    expect(apiMock).not.toHaveBeenCalledWith("/export/agency", expect.anything());
+  });
+
+  it("downloads personal data through the self export", async () => {
+    const createObjectURL = vi.fn(() => "blob:x");
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    renderPage();
+    fireEvent.click(await screen.findByTestId("export-self"));
+    fireEvent.change(await screen.findByTestId("export-password"), {
+      target: { value: "hunter22" }
+    });
+    fireEvent.click(screen.getByTestId("export-confirm"));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/export/self",
+        expect.objectContaining({ method: "POST", forceRefresh: true })
+      )
+    );
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("requests deletion with typed confirmation and can withdraw it", async () => {
+    renderPage();
+    const confirm = await screen.findByTestId("deletion-confirm");
+    const requestBtn = screen.getByTestId("request-deletion") as HTMLButtonElement;
+
+    // disabled until the exact agency name is typed
+    expect(requestBtn).toBeDisabled();
+    fireEvent.change(confirm, { target: { value: "Nuavantra" } });
+    expect(requestBtn).toBeDisabled();
+    fireEvent.change(confirm, { target: { value: "Nuavantra Tech" } });
+    expect(requestBtn).toBeEnabled();
+
+    fireEvent.click(requestBtn);
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/agencies/me/deletion-request",
+        expect.objectContaining({
+          method: "POST",
+          body: { confirmName: "Nuavantra Tech" }
+        })
+      )
+    );
+
+    // after refetch the pending request is shown with a withdraw action
+    expect(await screen.findByTestId("cancel-deletion")).toBeInTheDocument();
+    expect(screen.getByText("Deletion requested")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("cancel-deletion"));
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        "/agencies/me/deletion-request",
+        expect.objectContaining({ method: "DELETE" })
+      )
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Deletion requested")).not.toBeInTheDocument()
     );
   });
 

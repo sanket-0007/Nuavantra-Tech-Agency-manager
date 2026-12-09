@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends
 
 from app.core.deps import (
@@ -13,6 +15,7 @@ from app.core.deps import (
 )
 from app.core.errors import AppError
 from app.core.permissions import Permission
+from app.core.rate_limit import rate_limit
 from app.core.urls import validate_safe_url
 from app.models.agency import AgencyPatchRequest, AgencySummary
 
@@ -91,3 +94,68 @@ def patch_my_agency(
             },
         )
     return _summary(agencies.get_by_id(agency_id) or doc)
+
+
+@router.post("/me/deletion-request", status_code=201)
+def request_agency_deletion(
+    payload: dict,
+    ctx: RequestContext = Depends(require_permission(Permission.SETTINGS_WRITE)),
+    agencies=Depends(get_agency_repository),
+    audit=Depends(get_audit_repository),
+    _rl: None = Depends(rate_limit("3/hour")),
+):
+    """Deletion REQUEST (§17.5): recorded for platform review, nothing is
+    destroyed here. The owner must retype the agency name to confirm."""
+    agency_id = agency_scope(ctx)
+    doc = agencies.get_by_id(agency_id)
+    assert doc is not None
+    confirm = str(payload.get("confirmName", "")).strip()
+    if confirm != doc.get("name"):
+        raise AppError("VALIDATION", "Type the exact agency name to confirm.", 422)
+    if doc.get("deletionRequestedAt"):
+        raise AppError("ALREADY_REQUESTED", "A deletion request is already pending.", 409)
+    now = datetime.now(UTC)
+    agencies.update(
+        agency_id,
+        {"deletionRequestedAt": now, "deletionRequestedBy": ctx.uid},
+    )
+    audit.append_activity(
+        agency_id,
+        {
+            "actorUid": ctx.uid,
+            "actorRole": ctx.role,
+            "action": "agency.deletion_requested",
+            "targetType": "agency",
+            "targetId": agency_id,
+            "metadata": {"requestedAt": now.isoformat()},
+        },
+    )
+    return {"status": "pending", "requestedAt": now.isoformat()}
+
+
+@router.delete("/me/deletion-request")
+def cancel_agency_deletion(
+    ctx: RequestContext = Depends(require_permission(Permission.SETTINGS_WRITE)),
+    agencies=Depends(get_agency_repository),
+    audit=Depends(get_audit_repository),
+):
+    """Withdraw a pending deletion request."""
+    agency_id = agency_scope(ctx)
+    doc = agencies.get_by_id(agency_id)
+    assert doc is not None
+    if not doc.get("deletionRequestedAt"):
+        raise AppError("NOT_FOUND", "No deletion request is pending.", 404)
+    agencies.update(
+        agency_id, {"deletionRequestedAt": None, "deletionRequestedBy": None}
+    )
+    audit.append_activity(
+        agency_id,
+        {
+            "actorUid": ctx.uid,
+            "actorRole": ctx.role,
+            "action": "agency.deletion_request_cancelled",
+            "targetType": "agency",
+            "targetId": agency_id,
+        },
+    )
+    return {"status": "cancelled"}
