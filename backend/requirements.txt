@@ -1,10 +1,11 @@
-fastapi==0.115.5
+fastapi==0.166.0
+starlette==1.10.0
 uvicorn[standard]==0.32.1
 pydantic==2.10.3
 pydantic-settings==2.6.0
 firebase-admin==6.5.0
 slowapi==0.1.9
 pyotp==2.9.0
-cryptography==43.0.3
-python-dotenv==1.0.1
+cryptography==51.0.1
+python-dotenv==1.2.4
 email-validator==2.2.0

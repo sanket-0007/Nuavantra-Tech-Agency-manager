@@ -11,8 +11,8 @@ pre-production checklist, and the incident-response runbook.
 | **A02 Cryptographic failures** | HTTPS everywhere (HSTS in production); MFA (TOTP) secrets encrypted at rest with Fernet; invite tokens stored as SHA-256 hashes only; recovery codes stored hashed; service-account JSON only in environment variables. |
 | **A03 Injection** | No string-built queries (repository layer + Firestore API); Pydantic `extra="forbid"` strict payloads; document IDs validated against `^[A-Za-z0-9_-]{1,128}$`; CSV import hardened in Phase 3 (formula-injection prefixing, row/hash limits). |
 | **A04 Insecure design** | Multi-tenant isolation designed in (scoped collections, claims-based authz); password policy enforced client-side with server-side verification of `email_verified`; single-use expiring invite tokens; superAdmin promotion only via local script — **no API path exists**. |
-| **A05 Security misconfiguration** | Strict CORS allowlist (never `*`); security headers middleware (CSP, X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy, COOP, HSTS); docs disabled in production; separate dev/prod Firebase projects. |
-| **A06 Vulnerable components** | Pinned dependency versions + lockfiles; `npm audit` + `pip-audit` + Dependabot + CodeQL in CI; gitleaks secret scanning. |
+| **A05 Security misconfiguration** | Strict CORS allowlist (never `*`); security headers middleware (CSP, X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy, COOP, HSTS) on **both** FastAPI and Vercel (`frontend/vercel.json`); docs disabled in production; separate dev/prod Firebase projects; Firebase App Check (reCAPTCHA v3) verified on the API (`X-Firebase-AppCheck`, `APP_CHECK_ENFORCED`). |
+| **A06 Vulnerable components** | Pinned dependency versions + lockfiles; `npm audit` + `pip-audit` + Dependabot + CodeQL in CI; gitleaks secret scanning. **Phase 5 result: `pip-audit` 0 known vulnerabilities (fastapi 0.166 / starlette 1.10 / cryptography 51 / python-dotenv 1.2.4), `npm audit` 0 vulnerabilities (react-router 7.18.7, zod 4.6.7, vitest 4.1.11, grpc-js override 1.14.7).** |
 | **A07 Identification & authentication failures** | Firebase Auth (managed) + email verification required before any API access; generic auth errors (no account enumeration); rate limiting (stricter on auth/invite endpoints); refresh-token revocation on role change/deactivation/password change; idle auto-logout at 30 min; TOTP 2FA mandatory for superAdmin, optional for agencyAdmin. |
 | **A08 Software & data integrity failures** | Bearer tokens in the `Authorization` header (no cookies → classic CSRF does not apply); no `dangerouslySetInnerHTML`; server-generated IDs and timestamps; append-only audit logs; migrations are versioned/idempotent and refuse production without approval. |
 | **A09 Logging & monitoring failures** | Structured JSON logs with request IDs; secrets/personal data redaction; audit trails for login, role changes, invites, suspensions, status changes; platform audit log visible to superAdmin. |
@@ -34,10 +34,39 @@ pre-production checklist, and the incident-response runbook.
 - TOTP 2FA (pyotp) with Fernet-encrypted secrets and hashed recovery codes.
 - Security headers + CSP middleware; CORS allowlist; OpenAPI disabled when `DOCS_ENABLED=false`.
 
+## 2b. Phase 5 hardening verification (brief §14)
+
+Every item verified against the running code + automated tests (backend suite,
+frontend suite, rules suite — see the test report for where each ran).
+
+| §14 item | Result | Evidence |
+|---|---|---|
+| Tenant isolation on every endpoint | **PASS** | `agency_id` only from verified claims (`agency_scope`); no non-platform router accepts `agencyId` from path/body (grep audit); cross-tenant tests in `test_rbac.py`, `test_clients_services.py`, `test_invites.py`, `test_tasks.py`, `test_export.py` |
+| Role escalation | **PASS** | Roles written only by backend (register hardcodes `agencyAdmin`, invite hardcodes `employee`); **no API can create/promote `superAdmin`** (script only); `platform:manage` filtered from employee toggles; owner cannot change own role (`test_rbac.py`) |
+| Invite token reuse / expiry | **PASS** | SHA-256 at rest, single-use, 7-day expiry, revoke — `test_invites.py` (reuse → 409, expired → 410, unknown → 404) |
+| Token revocation on role change / deactivation | **PASS** | Claims⇄profile consistency rejects stale tokens next request; `revoke_sessions` on role change, deactivation, agency suspend/soft-delete — `test_auth_gates.py`, `test_rbac.py`, `test_platform_panel.py` |
+| Rate limits | **PASS** | slowapi per-IP (auth) and per-user+IP (API), stricter buckets for invites/CSV/exports; 429 envelope tested (`test_security.py`) |
+| Security headers + CSP (FastAPI + Vercel) | **PASS** | Backend middleware (CSP, DENY, nosniff, Referrer-Policy, Permissions-Policy, COOP, HSTS) tested in `test_health.py`; identical set in `frontend/vercel.json` |
+| CORS allowlist | **PASS** | Explicit origin list, never `*`; `test_security.py::test_cors_allowlist` |
+| CSV safety | **PASS** | Formula-injection prefixing on import **and** export (`metrics_csv.sanitize_text`), 2 MB cap, row caps — `test_metrics.py`, `test_export.py` |
+| URL safety | **PASS** | `validate_safe_url` (https-only, no `javascript:`/`data:`/`vbscript:`, length cap) on every link field — `test_security.py`, `test_live_links.py` |
+| XSS in every text field | **PASS** | React auto-escaping + **zero** `dangerouslySetInnerHTML`; stored `<script>` payloads round-trip as text (`test_reporting.py`, `test_approvals.py`, `test_live_links.py`); CSV cells sanitized |
+| No stack traces in errors | **PASS** | `test_security.py` asserts clean envelopes for validation errors and unhandled 500s |
+| Secrets never logged | **PASS** | Grep audit of all `logger.*`/`log_event` calls: tokens/passwords/keys never logged (invite logs are SHA-256 hashes); App Check verifier logs only failure type, never the token |
+| `pip-audit` | **PASS** | 0 known vulnerabilities (after upgrading fastapi/starlette/cryptography/python-dotenv) |
+| `npm audit` | **PASS** | 0 vulnerabilities (after react-router 7, zod 4, vitest 4, grpc-js/pwa/glob overrides) |
+| Secret scan | **PASS** | Pattern sweep (AWS keys, OpenAI-style keys, private keys, Google API keys) across code/docs = no matches; gitleaks runs in CI (`.github/workflows/ci.yml`) |
+| Ad-spend privacy (Phase 5) | **PASS** | `adSpend:read` opt-in; spend **and** spend-derived ratios (cpc/cpm/cpl/roas) redacted from list/get/aggregate/CSV without it; spend-based ordering defeated — `test_permission_toggles.py` |
+| Own-entry editing window (Phase 5) | **PASS** | Employees edit own daily reports/time entries for 24 h only (409 `EDIT_WINDOW_CLOSED`); owners exempt — `test_permission_toggles.py` |
+| App Check (Phase 5) | **PASS** (wired; enforcement opt-in) | Frontend attaches `X-Firebase-AppCheck`; backend verifies and rejects invalid tokens even when not enforcing; `APP_CHECK_ENFORCED=true` makes the header mandatory — `test_app_check.py` |
+
 ## 3. Pre-production checklist (run before first real users)
 
 - [ ] Both Firebase projects created; authorized domains + API-key referrer restrictions set
 - [ ] App Check enabled and **enforced** on Auth and Firestore
+- [ ] reCAPTCHA v3 site key set as `VITE_RECAPTCHA_V3_SITE_KEY` (frontend) and App Check
+      reCAPTCHA provider registered in the Firebase console; then `APP_CHECK_ENFORCED=true`
+      on the backend (health endpoint stays open; verified by `tests/test_app_check.py`)
 - [ ] `firebase deploy --only firestore:rules,firestore:indexes` for the target env
 - [ ] `DOCS_ENABLED=false`, `APP_ENV=production`, HSTS active (middleware adds it automatically)
 - [ ] Cloudflare: SSL Full (strict), managed WAF rules, bot protection, rate-limit rules

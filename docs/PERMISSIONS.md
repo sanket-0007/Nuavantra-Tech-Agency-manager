@@ -53,13 +53,21 @@ revokes it. Effective set = employee defaults ⊕ owner toggles.
 | Daily reports | Employee writes/edits own; admin reads and reviews all in agency |
 | Presence | Employee writes own state via API; **owner reads** via the rules-allowed realtime path |
 | Notifications | Recipient-only realtime read (enforced by rules) |
+| Clients (create) | `clients:write` — employee **opt-in** via owner toggle (default off); enforced on every `/clients` write (`test_permission_toggles.py`) |
+| Ad spend | `adSpend:read` — employee opt-in (default off). Without it `spend` **and** spend-derived ratios (`cpc`/`cpm`/`cpl`/`roas`) are redacted from metrics list/get/aggregate/CSV, and spend-based platform ordering is removed (`test_permission_toggles.py`) |
+| Own-entry editing window | Employees may edit/delete **their own** daily reports and time entries for 24 h after creation (`EDIT_WINDOW_CLOSED` 409 after that); owners are exempt (`test_permission_toggles.py`) |
+| Platform panel (Phase 5) | `platform:manage` + fresh TOTP on every `/platform/*` route; agency soft-delete disables members; suspend blocks all members next request |
+| App Check (Phase 5) | API requests carry `X-Firebase-AppCheck`; invalid tokens rejected always, header mandatory when `APP_CHECK_ENFORCED=true` |
 
 ## Still planned
 
 | Area | Planned rule (brief §5/§10/§11) |
 |---|---|
-| Clients / metrics | `canCreateClients`, `canViewAdSpend` per-employee toggles |
 | Client portal | Phase 6 (optional) read-only + approve/request-changes |
+
+> `canCreateClients` → shipped as `clients:write` (opt-in) and `canViewAdSpend` → shipped as
+> `adSpend:read` (opt-in, redaction enforced server-side); `canViewFinance` → `finance:read`
+> (opt-in). All three have permission-denied + granted tests.
 
 Every new endpoint must (1) take `agency_id` from the verified token, (2) declare a
 `require_permission(...)`, and (3) ship with a permission-denied test.
