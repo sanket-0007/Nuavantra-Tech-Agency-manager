@@ -63,6 +63,8 @@ class PlatformAgencySummary(StrictModel):
     lastActivityAt: datetime | None = None
     internalNotes: str | None = None
     suspensionReason: str | None = None
+    maxEmployees: int | None = None
+    maxClients: int | None = None
 
     @classmethod
     def from_record(cls, doc: dict[str, Any], **extra: Any) -> PlatformAgencySummary:
@@ -79,6 +81,8 @@ class PlatformAgencySummary(StrictModel):
             "lastActivityAt": doc.get("lastActivityAt"),
             "internalNotes": doc.get("internalNotes"),
             "suspensionReason": doc.get("suspensionReason"),
+            "maxEmployees": (doc.get("limits") or {}).get("maxEmployees"),
+            "maxClients": (doc.get("limits") or {}).get("maxClients"),
         }
         base.update(extra)  # explicit extras (e.g. ownerEmail) win
         return cls(**base)

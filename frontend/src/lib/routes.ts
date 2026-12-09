@@ -27,6 +27,12 @@ export const ROUTES = {
   employeeReports: "/employee/reports",
   employeeMetrics: "/employee/metrics",
   superAdmin: "/nuavantra-admin",
+  superAdminAgencies: "/nuavantra-admin/agencies",
+  superAdminAgency: "/nuavantra-admin/agencies/:agencyId",
+  superAdminUsers: "/nuavantra-admin/users",
+  superAdminAnnouncements: "/nuavantra-admin/announcements",
+  superAdminAudit: "/nuavantra-admin/audit",
+  superAdminSettings: "/nuavantra-admin/settings",
   privacy: "/privacy",
   terms: "/terms"
 } as const;

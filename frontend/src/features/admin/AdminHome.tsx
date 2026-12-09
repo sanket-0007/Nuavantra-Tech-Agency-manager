@@ -18,6 +18,7 @@ import {
   PageError
 } from "@/components/shell/DashboardShell";
 import { AdminNav } from "@/components/shell/AdminNav";
+import { PlatformNotices } from "@/components/shell/PlatformNotices";
 import OverviewCommandCenter from "@/features/admin/OverviewCommandCenter";
 import { Link } from "react-router-dom";
 import { ROUTES } from "@/lib/routes";
@@ -247,6 +248,7 @@ export default function AdminHome() {
   return (
     <DashboardShell workspaceLabel={agencyQ.data?.name || me?.agency?.name || "Agency dashboard"}>
       <AdminNav />
+      <PlatformNotices />
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">

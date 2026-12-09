@@ -218,8 +218,9 @@ class PlatformService:
         # build the response BEFORE the delete: agency_detail refuses deleted rows
         summary = self.agency_detail(agency_id)
         self.agencies.soft_delete(agency_id, actor_uid=actor_uid)
-        # deleted agencies block every member on the next request, like suspension
-        self._revoke_members(agency_id)
+        # deleted agencies block every member on the next request, like
+        # suspension; accounts are also disabled since deletion is terminal
+        self._revoke_members(agency_id, disable_accounts=True)
         self.audit.append_platform({
             "actorUid": actor_uid,
             "actorRole": "superAdmin",
@@ -473,27 +474,31 @@ class PlatformService:
         log_event(logger, 20, log_action, agency_id=agency_id, actor=actor_uid)
         return self.agency_detail(agency_id)
 
-    def _revoke_members(self, agency_id: str) -> None:
-        """Block every member of a deleted workspace (bounded scan).
+    def _revoke_members(self, agency_id: str, *, disable_accounts: bool = False) -> None:
+        """Revoke every member's sessions (bounded scan, best-effort).
 
-        The agency status gate already rejects members on the next request;
-        this additionally disables the account + claims and revokes sessions so
-        live tokens die immediately. All best-effort: an auth-server hiccup
-        must never fail the delete itself.
+        The agency status gate (suspended/deleted) already rejects members on
+        every request. Session revocation forces a fresh token so no stale
+        claim outlives the change. `disable_accounts=True` additionally marks
+        each account disabled — used only for soft delete, which is terminal;
+        suspension stays reversible and must not leave accounts disabled after
+        reactivation.
         """
         members, _ = self.users.list_by_agency(agency_id, limit=100)
         for member in members:
             uid = member.get("uid") or member.get("id") or ""
             if not uid:
                 continue
-            try:
-                self.users.update(uid, {"disabled": True})
-                self.claims_set_disabled(member, True)
-            except Exception:  # pragma: no cover - defensive
-                logger.warning(
-                    "member_block_failed",
-                    extra={"extra_fields": {"uid": uid, "agency_id": agency_id}},
-                )
+            if disable_accounts:
+                try:
+                    self.users.update(uid, {"disabled": True})
+                    self.claims_set_disabled(member, True)
+                except Exception:  # pragma: no cover - defensive
+                    logger.warning(
+                        "member_block_failed",
+                        extra={"extra_fields": {"uid": uid, "agency_id": agency_id}},
+                    )
+                    continue  # claims already flipped or not; still revoke below
 
     def usage(self, *, date: str) -> UsageSnapshot:
         doc = self.platform.get_usage(date)

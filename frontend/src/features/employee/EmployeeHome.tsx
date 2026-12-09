@@ -24,6 +24,7 @@ import {
   LoadingBlock,
   PageError
 } from "@/components/shell/DashboardShell";
+import { PlatformNotices } from "@/components/shell/PlatformNotices";
 
 export default function EmployeeHome() {
   const { me } = useAuth();
@@ -39,6 +40,7 @@ export default function EmployeeHome() {
     <EmployeePage>
     <DashboardShell workspaceLabel={me?.agency?.name || "My workspace"}>
 
+      <PlatformNotices />
       <PresenceControls />
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">

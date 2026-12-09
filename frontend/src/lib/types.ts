@@ -71,6 +71,8 @@ export interface PlatformAgency {
   lastActivityAt: string | null;
   internalNotes: string | null;
   suspensionReason: string | null;
+  maxEmployees: number | null;
+  maxClients: number | null;
 }
 
 export interface PlatformSettings {
@@ -81,6 +83,7 @@ export interface PlatformSettings {
   maintenanceBannerMessage: string;
   usageWarningThresholdPct: number;
   defaultServices: string[];
+  defaultTemplates: string[];
 }
 
 export interface UsageSnapshot {
@@ -91,6 +94,45 @@ export interface UsageSnapshot {
   activeAgencies: number;
   storageBytesEstimate: number;
   hasData: boolean;
+}
+
+export interface PlatformDashboard {
+  agencies: { active: number; pending: number; suspended: number; deleted: number; total: number };
+  signupsPerWeek: { weekOf: string; count: number }[];
+  users: { total: number; disabled: number };
+  clientsTotal: number;
+  tasksTotal: number;
+  usage: UsageSnapshot | null;
+  freePlanLimits: { readsPerDay?: number; writesPerDay?: number };
+  usageWarnings: { level: "warning" | "critical"; code: string; message: string }[];
+  generatedAt: string | null;
+}
+
+export interface PlatformUser {
+  uid: string;
+  email: string;
+  displayName: string | null;
+  role: string | null;
+  agencyId: string | null;
+  agencyName: string | null;
+  disabled: boolean;
+  createdAt: string | null;
+}
+
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  enabled: boolean;
+  createdAt: string | null;
+  createdBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface PlatformAgencyLimits {
+  plan?: string;
+  maxEmployees?: number;
+  maxClients?: number;
 }
 
 // ---- Phase 2: clients & services ------------------------------------------

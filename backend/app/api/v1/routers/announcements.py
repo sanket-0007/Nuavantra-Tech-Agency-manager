@@ -20,8 +20,9 @@ def list_announcements(
     platform: PlatformRepository = Depends(get_platform_repository),
     limit: int = Query(default=20, ge=1, le=50),
 ):
-    """Enabled announcements, newest first (metadata only)."""
+    """Enabled announcements + maintenance notice, newest first (metadata only)."""
     items, _next = platform.list_announcements(limit=limit, enabled_only=True)
+    settings = platform.get_settings()
     return {
         "items": [
             {
@@ -31,7 +32,11 @@ def list_announcements(
                 "createdAt": item.get("createdAt"),
             }
             for item in items
-        ]
+        ],
+        "maintenance": {
+            "enabled": bool(settings.get("maintenanceBannerEnabled", False)),
+            "message": str(settings.get("maintenanceBannerMessage") or ""),
+        },
     }
 
 

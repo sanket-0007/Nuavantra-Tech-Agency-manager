@@ -29,6 +29,12 @@ const EmployeeMetricsPage = lazy(() => import("@/features/employee/EmployeeMetri
 const EmployeeTasksPage = lazy(() => import("@/features/tasks/EmployeeTasksPage"));
 const EmployeeHome = lazy(() => import("@/features/employee/EmployeeHome"));
 const SuperAdminHome = lazy(() => import("@/features/superadmin/SuperAdminHome"));
+const AgenciesPage = lazy(() => import("@/features/superadmin/AgenciesPage"));
+const AgencyDetailPage = lazy(() => import("@/features/superadmin/AgencyDetailPage"));
+const UsersPage = lazy(() => import("@/features/superadmin/UsersPage"));
+const AnnouncementsPage = lazy(() => import("@/features/superadmin/AnnouncementsPage"));
+const PlatformAuditPage = lazy(() => import("@/features/superadmin/PlatformAuditPage"));
+const PlatformSettingsPage = lazy(() => import("@/features/superadmin/PlatformSettingsPage"));
 const PrivacyPage = lazy(() => import("@/features/legal/PrivacyPage"));
 const TermsPage = lazy(() => import("@/features/legal/TermsPage"));
 const NotFoundPage = lazy(() => import("@/features/NotFoundPage"));
@@ -183,6 +189,54 @@ export function AppRouter() {
               element={
                 <RequireRole role="superAdmin">
                   <SuperAdminHome />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminAgencies}
+              element={
+                <RequireRole role="superAdmin">
+                  <AgenciesPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminAgency}
+              element={
+                <RequireRole role="superAdmin">
+                  <AgencyDetailPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminUsers}
+              element={
+                <RequireRole role="superAdmin">
+                  <UsersPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminAnnouncements}
+              element={
+                <RequireRole role="superAdmin">
+                  <AnnouncementsPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminAudit}
+              element={
+                <RequireRole role="superAdmin">
+                  <PlatformAuditPage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.superAdminSettings}
+              element={
+                <RequireRole role="superAdmin">
+                  <PlatformSettingsPage />
                 </RequireRole>
               }
             />
