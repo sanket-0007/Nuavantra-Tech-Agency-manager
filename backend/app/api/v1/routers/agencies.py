@@ -11,11 +11,28 @@ from app.core.deps import (
     get_audit_repository,
     require_permission,
 )
+from app.core.errors import AppError
 from app.core.permissions import Permission
 from app.core.urls import validate_safe_url
 from app.models.agency import AgencyPatchRequest, AgencySummary
 
 router = APIRouter(prefix="/agencies", tags=["agencies"])
+
+
+def _clean_custom_statuses(values: list[str]) -> list[str]:
+    """Normalize owner-defined client statuses (§17.4).
+
+    Max 10 entries, 1–32 chars each, unique after trimming.
+    """
+    cleaned: list[str] = []
+    for raw in values:
+        value = raw.strip()
+        if not value or len(value) > 32:
+            raise AppError("VALIDATION", "each custom status must be 1–32 characters", 422)
+        if value.lower() in {c.lower() for c in cleaned}:
+            raise AppError("VALIDATION", "custom statuses must be unique", 422)
+        cleaned.append(value)
+    return cleaned
 
 
 def _summary(doc: dict) -> AgencySummary:
@@ -35,7 +52,7 @@ def get_my_agency(
 @router.patch("/me", response_model=AgencySummary)
 def patch_my_agency(
     payload: AgencyPatchRequest,
-    ctx: RequestContext = Depends(require_permission(Permission.AGENCY_UPDATE)),
+    ctx: RequestContext = Depends(require_permission(Permission.SETTINGS_WRITE)),
     agencies=Depends(get_agency_repository),
     audit=Depends(get_audit_repository),
 ):
@@ -57,6 +74,8 @@ def patch_my_agency(
         )
     if "contactEmail" in data:
         fields["contactEmail"] = data["contactEmail"]
+    if data.get("customStatuses") is not None:
+        fields["customStatuses"] = _clean_custom_statuses(data["customStatuses"])
 
     if fields:
         agencies.update(agency_id, fields)

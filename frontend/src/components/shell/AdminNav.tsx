@@ -31,10 +31,9 @@ const SECTIONS: NavSection[] = [
   { to: ROUTES.adminMetrics, label: "Metrics", icon: BarChart3 },
   { to: ROUTES.adminFinance, label: "Finance", icon: Wallet },
   { to: ROUTES.adminReports, label: "Reports", icon: FileText },
-  { to: ROUTES.adminAudit, label: "Audit", icon: History }
+  { to: ROUTES.adminAudit, label: "Audit", icon: History },
+  { to: ROUTES.adminSettings, label: "Settings", icon: Settings }
 ] as const;
-
-const SOON = [{ label: "Settings", icon: Settings }] as const;
 
 /** Horizontal section nav for the agency admin area (mobile friendly). */
 export function AdminNav() {
@@ -59,19 +58,6 @@ export function AdminNav() {
           <Icon className="h-4 w-4" aria-hidden />
           {label}
         </NavLink>
-      ))}
-      {SOON.map(({ label, icon: Icon }) => (
-        <span
-          key={label}
-          title="Arriving in a later batch of this phase"
-          className="flex shrink-0 cursor-not-allowed items-center gap-2 rounded-t-lg px-4 py-2.5 text-sm font-medium text-slate-300 dark:text-slate-600"
-        >
-          <Icon className="h-4 w-4" aria-hidden />
-          {label}
-          <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] uppercase dark:bg-slate-800">
-            soon
-          </span>
-        </span>
       ))}
     </nav>
   );

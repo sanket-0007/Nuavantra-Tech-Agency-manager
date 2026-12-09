@@ -58,6 +58,13 @@ class UserRepository:
         snaps = self._col().where(filter=FieldFilter("agencyId", "==", agency_id)).limit(500).stream()
         return sum(1 for _ in snaps)
 
+    def set_notification_prefs(self, uid: str, prefs: dict[str, Any]) -> None:
+        """Upsert the caller's own notification switches (merge, no overwrite)."""
+        validate_doc_id(uid, field="uid")
+        self._col().document(uid).set(
+            {"notificationPrefs": prefs, "updatedAt": server_now()}, merge=True
+        )
+
     def touch_login(self, uid: str) -> None:
         self.update(uid, {"lastLoginAt": server_now()})
 

@@ -38,6 +38,9 @@ class AgencyPatchRequest(StrictModel):
     website: str | None = Field(default=None, max_length=2048)
     logoUrl: str | None = Field(default=None, max_length=2048)
     contactEmail: str | None = Field(default=None, max_length=254)
+    # Owner-defined client statuses (§17.4). None = leave unchanged;
+    # [] clears back to system defaults. Validated in the router.
+    customStatuses: list[str] | None = Field(default=None, max_length=10)
 
 
 class AgencySummary(StrictModel):
@@ -50,6 +53,7 @@ class AgencySummary(StrictModel):
     website: str | None = None
     logoUrl: str | None = None
     createdAt: datetime | None = None
+    customStatuses: list[str] = Field(default_factory=list)
     limits: AgencyLimits = Field(default_factory=AgencyLimits)
 
     @classmethod
@@ -63,6 +67,7 @@ class AgencySummary(StrictModel):
             website=doc.get("website"),
             logoUrl=doc.get("logoUrl"),
             createdAt=doc.get("createdAt"),
+            customStatuses=list(doc.get("customStatuses") or []),
             limits=AgencyLimits(
                 **{k: limits[k] for k in ("maxEmployees", "maxClients") if k in limits}
             ),

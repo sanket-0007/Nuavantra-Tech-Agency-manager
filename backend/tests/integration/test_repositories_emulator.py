@@ -1175,3 +1175,30 @@ class TestAuditRepositoryActivity:
         # tenant isolation
         other_items, _ = repo.list_activity(other, limit=10)
         assert [e["action"] for e in other_items] == ["b-only"]
+
+
+class TestUserNotificationPrefs:
+    """Notification switches live on the user doc (§17.4) — merge writes."""
+
+    def test_prefs_merge_without_clobbering_other_fields(self, db):
+        from app.repositories.users import UserRepository
+
+        repo = UserRepository(db)
+        uid = _uniq("u")
+        repo.create(uid, {"email": "p@example.com", "role": "agencyAdmin"})
+
+        repo.set_notification_prefs(uid, {"weeklySummary": False})
+        doc = repo.get_by_uid(uid)
+        assert doc is not None
+        assert doc["notificationPrefs"] == {"weeklySummary": False}
+        # unrelated fields survived the merge
+        assert doc["email"] == "p@example.com"
+
+        # second write replaces the prefs object but still merges into the doc
+        repo.set_notification_prefs(
+            uid, {"weeklySummary": True, "overdueAlerts": False}
+        )
+        doc = repo.get_by_uid(uid)
+        assert doc is not None
+        assert doc["notificationPrefs"] == {"weeklySummary": True, "overdueAlerts": False}
+        assert doc["email"] == "p@example.com"

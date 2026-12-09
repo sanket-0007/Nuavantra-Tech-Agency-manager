@@ -70,6 +70,11 @@ class FakeUserRepository:
     def count_by_agency(self, agency_id: str) -> int:
         return sum(1 for d in self.store.values() if d.get("agencyId") == agency_id)
 
+    def set_notification_prefs(self, uid: str, prefs: dict[str, Any]) -> None:
+        doc = self.store.setdefault(uid, {"id": uid})
+        doc["notificationPrefs"] = dict(prefs)
+        doc["updatedAt"] = server_now()
+
     def touch_login(self, uid: str) -> None:
         self.update(uid, {"lastLoginAt": server_now()})
 

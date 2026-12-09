@@ -39,6 +39,29 @@ class MeResponse(StrictModel):
     mfaRequired: bool = False  # superAdmin must complete TOTP before sensitive access
 
 
+class SessionInfo(StrictModel):
+    """What the settings → Security section shows (§17.4)."""
+
+    uid: str
+    email: str | None = None
+    role: str
+    agencyId: str | None = None
+    permissions: list[str] = []
+    mfaEnabled: bool = False
+    accountCreatedAt: datetime | None = None
+    lastLogoutAt: datetime | None = None
+
+
+class NotificationPrefs(StrictModel):
+    """Per-user notification switches written through the API (§17.4)."""
+
+    dailyReportReminders: bool = True
+    approvalRequests: bool = True
+    taskAssignments: bool = True
+    overdueAlerts: bool = True
+    weeklySummary: bool = True
+
+
 class LogoutEventRequest(StrictModel):
     client: str | None = Field(default=None, max_length=80)
 

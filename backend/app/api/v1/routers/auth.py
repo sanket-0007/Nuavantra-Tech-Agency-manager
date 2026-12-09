@@ -9,6 +9,7 @@ from app.core.deps import (
     get_auth_service,
     get_mfa_service,
     get_request_context,
+    get_user_repository,
     get_verified_user_sensitive,
 )
 from app.core.rate_limit import auth_rate_limit, rate_limit
@@ -22,9 +23,11 @@ from app.models.auth import (
     MfaCodeRequest,
     MfaSetupResponse,
     MfaVerifyResponse,
+    NotificationPrefs,
     OkResponse,
     RegisterAgencyRequest,
     RegisterAgencyResponse,
+    SessionInfo,
 )
 from app.models.user import EmployeeSummary
 
@@ -70,6 +73,50 @@ def me(ctx: RequestContext = Depends(get_request_context), service=Depends(get_a
         user_doc=ctx.user,
         agency_doc=ctx.agency,
     )
+
+
+@router.get("/session", response_model=SessionInfo)
+def session_info(
+    ctx: RequestContext = Depends(get_request_context),
+    service=Depends(get_auth_service),
+):
+    """Signed-in session facts for the settings → Security section (§17.4)."""
+    me = service.me(
+        uid=ctx.uid,
+        role=ctx.role,
+        agency_id=ctx.agency_id,
+        user_doc=ctx.user,
+        agency_doc=ctx.agency,
+    )
+    user_doc = ctx.user or {}
+    return SessionInfo(
+        uid=ctx.uid,
+        email=ctx.verified.email,
+        role=ctx.role,
+        agencyId=ctx.agency_id,
+        permissions=me.permissions,
+        mfaEnabled=me.mfaEnabled,
+        accountCreatedAt=user_doc.get("createdAt"),
+        lastLogoutAt=user_doc.get("lastLogoutAt"),
+    )
+
+
+@router.get("/notification-prefs", response_model=NotificationPrefs)
+def get_notification_prefs(ctx: RequestContext = Depends(get_request_context)):
+    raw = (ctx.user or {}).get("notificationPrefs") or {}
+    defaults = NotificationPrefs().model_dump()
+    return NotificationPrefs(**{k: bool(raw.get(k, v)) for k, v in defaults.items()})
+
+
+@router.put("/notification-prefs", response_model=NotificationPrefs)
+def put_notification_prefs(
+    payload: NotificationPrefs,
+    ctx: RequestContext = Depends(get_request_context),
+    users=Depends(get_user_repository),
+):
+    """Each user manages their own switches — no agency-scope needed."""
+    users.set_notification_prefs(ctx.uid, payload.model_dump())
+    return payload
 
 
 @router.post("/logout-event", response_model=OkResponse)
