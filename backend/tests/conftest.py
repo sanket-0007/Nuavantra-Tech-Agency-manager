@@ -25,6 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.routers.approvals import get_approval_repository
+from app.api.v1.routers.client_reports import get_monthly_report_repository
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
 from app.api.v1.routers.finance import get_invoice_repository
 from app.api.v1.routers.metrics import get_metric_repository
@@ -60,6 +61,7 @@ from tests.fakes import (
     FakeInviteRepository,
     FakeInvoiceRepository,
     FakeMetricRepository,
+    FakeMonthlyReportRepository,
     FakeNotificationRepository,
     FakePlatformRepository,
     FakePresenceRepository,
@@ -170,6 +172,8 @@ def env() -> TestEnv:
     app.dependency_overrides[get_stats_repository] = lambda: stats
     invoices = FakeInvoiceRepository()
     app.dependency_overrides[get_invoice_repository] = lambda: invoices
+    monthly_reports = FakeMonthlyReportRepository()
+    app.dependency_overrides[get_monthly_report_repository] = lambda: monthly_reports
     app.dependency_overrides[get_metric_repository] = lambda: metrics
     app.dependency_overrides[get_daily_report_repository] = lambda: reports
     app.dependency_overrides[get_time_entry_repository] = lambda: time_entries

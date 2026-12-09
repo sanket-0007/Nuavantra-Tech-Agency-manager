@@ -240,6 +240,36 @@ class FakeAuditRepository:
         return rows[:limit], None
 
 
+class FakeMonthlyReportRepository:
+    """In-memory monthly report plans (same API as MonthlyReportRepository)."""
+
+    def __init__(self) -> None:
+        self._docs: dict[str, dict[str, Any]] = {}
+
+    def _key(self, agency_id: str, client_id: str, month: str) -> str:
+        return f"{agency_id}/{client_id}_{month}"
+
+    def get_plan(self, agency_id: str, client_id: str, month: str) -> str:
+        rec = self._docs.get(self._key(agency_id, client_id, month))
+        return str(rec.get("plan") or "") if rec else ""
+
+    def save_plan(self, agency_id: str, client_id: str, month: str, plan: str) -> dict[str, Any]:
+        from app.core.errors import AppError
+
+        if len(plan) > 5000:
+            raise AppError("PLAN_TOO_LONG", "Plan must be 5000 characters or fewer.", 422)
+        rec = {
+            "agencyId": agency_id,
+            "clientId": client_id,
+            "month": month,
+            "plan": plan,
+            "updatedAt": server_now().isoformat(),
+            "schemaVersion": 1,
+        }
+        self._docs[self._key(agency_id, client_id, month)] = rec
+        return rec
+
+
 class FakeInvoiceRepository:
     """In-memory invoices subcollection (same API as InvoiceRepository)."""
 

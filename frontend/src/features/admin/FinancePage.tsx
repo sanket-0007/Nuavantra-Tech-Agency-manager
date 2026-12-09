@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  FileDown,
   Plus,
   RefreshCw,
   Trash2,
@@ -18,6 +19,7 @@ import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, api } from "@/lib/api";
+import { downloadCsv, toCsv } from "@/lib/csv";
 import { DashboardShell, LoadingBlock, PageError } from "@/components/shell/DashboardShell";
 import { AdminNav } from "@/components/shell/AdminNav";
 import { useAuth } from "@/hooks/useAuth";
@@ -311,9 +313,35 @@ function InvoicesTab({ clientOptions }: { clientOptions: { id: string; name: str
             </button>
           ))}
         </div>
-        <Button size="sm" onClick={() => setShowForm((v) => !v)}>
-          <Plus className="h-4 w-4" /> {showForm ? "Close" : "New invoice"}
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="export-invoices-csv"
+            onClick={() => {
+              const all = invoicesQ.data?.items ?? [];
+              downloadCsv(
+                "invoices.csv",
+                toCsv(
+                  ["Client", "Amount", "Issue date", "Due date", "Status", "Notes"],
+                  all.map((i) => [
+                    nameOf(i.clientId),
+                    i.amount,
+                    i.issueDate,
+                    i.dueDate,
+                    i.status,
+                    i.notes
+                  ])
+                )
+              );
+            }}
+          >
+            <FileDown className="h-3.5 w-3.5" /> CSV
+          </Button>
+          <Button size="sm" onClick={() => setShowForm((v) => !v)}>
+            <Plus className="h-4 w-4" /> {showForm ? "Close" : "New invoice"}
+          </Button>
+        </div>
       </div>
 
       {showForm && (
@@ -515,6 +543,30 @@ function ProfitabilityTab() {
           />
         </div>
         <div className="text-right">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="mb-1"
+            data-testid="export-profit-csv"
+            onClick={() => {
+              downloadCsv(
+                `profitability-${month}.csv`,
+                toCsv(
+                  ["Client", "Retainer", "Hours", "Cost", "Profit", "Margin %"],
+                  data.clients.map((r) => [
+                    r.name,
+                    r.retainerMonthly,
+                    r.hours,
+                    r.cost,
+                    r.profit,
+                    r.marginPct ?? ""
+                  ])
+                )
+              );
+            }}
+          >
+            <FileDown className="h-3.5 w-3.5" /> CSV
+          </Button>
           <p className="text-xs uppercase tracking-wide text-slate-500">Agency total</p>
           <p
             className={`text-lg font-bold tabular-nums ${

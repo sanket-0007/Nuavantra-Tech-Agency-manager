@@ -418,3 +418,31 @@ describe("invoices: deny-by-default, backend-only finance data", () => {
     await assertFails(anonymous().doc(path).set(INVOICE));
   });
 });
+
+describe("monthlyReports: deny-by-default, backend-only plan docs", () => {
+  const path = `agencies/${AGENCY_A}/monthlyReports/c1_2026-12`;
+  const PLAN = { clientId: "c1", month: "2026-12", plan: "Launch retargeting.", schemaVersion: 1 };
+
+  async function seed() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), PLAN);
+    });
+  }
+
+  it("employee, owner, other agency, superAdmin and anonymous are all denied", async () => {
+    await seed();
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(getDoc(doc(ownerB(), path)));
+    await assertFails(getDoc(doc(superAdmin(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+  });
+
+  it("no client can write or delete a plan doc", async () => {
+    await seed();
+    await assertFails(ownerA().doc(path).set({ plan: "hacked" }));
+    await assertFails(ownerA().doc(path).update({ plan: "hacked" }));
+    await assertFails(ownerA().doc(path).delete());
+    await assertFails(anonymous().doc(path).set(PLAN));
+  });
+});

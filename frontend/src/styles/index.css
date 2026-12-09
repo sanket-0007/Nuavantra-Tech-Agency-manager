@@ -43,3 +43,21 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Print / "Save as PDF" (§17.6): hide app chrome, keep the document clean. */
+@media print {
+  header,
+  nav[aria-label="Admin sections"],
+  [data-print-hide] {
+    display: none !important;
+  }
+  body,
+  .min-h-screen {
+    background: #fff !important;
+  }
+  .card,
+  article {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}

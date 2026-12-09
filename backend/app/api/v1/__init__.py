@@ -8,6 +8,7 @@ from app.api.v1.routers import (
     agencies,
     approvals,
     auth,
+    client_reports,
     clients,
     employees,
     finance,
@@ -29,6 +30,7 @@ api_router.include_router(invites.router)
 api_router.include_router(employees.router)
 api_router.include_router(clients.router)
 api_router.include_router(finance.router)
+api_router.include_router(client_reports.router)
 api_router.include_router(tasks.router)
 api_router.include_router(approvals.router)
 api_router.include_router(metrics.router)

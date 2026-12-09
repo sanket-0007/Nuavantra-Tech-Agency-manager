@@ -1082,3 +1082,35 @@ class TestInvoiceRepository:
         with pytest.raises(AppError) as exc:
             repo.require(other, created.id)
         assert exc.value.code == "INVOICE_NOT_FOUND"
+
+
+class TestMonthlyReportRepository:
+    """Plan text storage for monthly client reports (§17.6)."""
+
+    def test_plan_roundtrip_and_isolation(self, db):
+        from app.repositories.monthly_reports import MonthlyReportRepository
+
+        repo = MonthlyReportRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+
+        # missing plan → empty string (no doc written)
+        assert repo.get_plan(agency, "c1", "2026-12") == ""
+
+        record = repo.save_plan(agency, "c1", "2026-12", "Launch retargeting.")
+        assert record["plan"] == "Launch retargeting."
+        assert repo.get_plan(agency, "c1", "2026-12") == "Launch retargeting."
+        # other month / other agency / other client are independent
+        assert repo.get_plan(agency, "c1", "2027-01") == ""
+        assert repo.get_plan(agency, "c2", "2026-12") == ""
+        assert repo.get_plan(other, "c1", "2026-12") == ""
+
+        # overwrite updates in place
+        repo.save_plan(agency, "c1", "2026-12", "v2 plan")
+        assert repo.get_plan(agency, "c1", "2026-12") == "v2 plan"
+
+        # invalid month rejected
+        from app.core.errors import AppError
+
+        with pytest.raises(AppError) as exc:
+            repo.save_plan(agency, "c1", "bad", "x")
+        assert exc.value.code == "INVALID_MONTH"
