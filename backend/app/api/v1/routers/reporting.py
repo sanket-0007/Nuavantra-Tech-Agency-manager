@@ -18,6 +18,7 @@ from app.core.deps import (
     RequestContext,
     agency_scope,
     get_audit_repository,
+    get_stats_repository,
     require_permission,
     require_role,
 )
@@ -314,6 +315,7 @@ def create_time_entry(
     ctx: RequestContext = Depends(require_permission(Permission.TIME_ENTRIES_WRITE)),
     repo: TimeEntryRepository = Depends(get_time_entry_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     if payload.clientId:
@@ -335,6 +337,8 @@ def create_time_entry(
          "targetId": created.id, "agencyId": scope,
          "metadata": {"date": payload.date, "hours": payload.hours}},
     )
+    stats_repo.apply_time_change(scope,
+                                             before=None, after=created)
     return _entry_out(created)
 
 
@@ -386,6 +390,7 @@ def update_time_entry(
     ctx: RequestContext = Depends(require_permission(Permission.TIME_ENTRIES_WRITE)),
     repo: TimeEntryRepository = Depends(get_time_entry_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     validate_doc_id(entry_id, field="entryId")
@@ -405,6 +410,8 @@ def update_time_entry(
          "targetId": entry_id, "agencyId": scope,
          "metadata": {"fields": sorted(changes)}},
     )
+    stats_repo.apply_time_change(scope,
+                                             before=existing, after=updated)
     return _entry_out(updated)
 
 
@@ -418,6 +425,7 @@ def delete_time_entry(
     ctx: RequestContext = Depends(require_permission(Permission.TIME_ENTRIES_WRITE)),
     repo: TimeEntryRepository = Depends(get_time_entry_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> Response:
     scope = agency_scope(ctx)
     validate_doc_id(entry_id, field="entryId")
@@ -431,6 +439,8 @@ def delete_time_entry(
          "action": "time.deleted", "targetType": "timeEntry",
          "targetId": entry_id, "agencyId": scope, "metadata": {}},
     )
+    stats_repo.apply_time_change(scope,
+                                             before=existing, after=None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

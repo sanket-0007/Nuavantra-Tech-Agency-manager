@@ -10,7 +10,9 @@ from typing import Any
 from app.core.errors import AppError
 from app.core.ids import new_doc_id
 from app.core.security import VerifiedUser
+from app.models.stats import AgencyStats, month_stamp, week_stamp
 from app.repositories.base import SCHEMA_VERSION, server_now
+from app.repositories.stats import StatsRepository
 
 
 def _sorted_by_created(docs: dict[str, dict]) -> list[tuple[str, dict]]:
@@ -236,6 +238,50 @@ class FakeAuditRepository:
     ) -> tuple[list[dict[str, Any]], str | None]:
         rows = list(reversed(self.activity_logs.get(agency_id, [])))
         return rows[:limit], None
+
+
+class FakeStatsRepository(StatsRepository):
+    """In-memory `stats/current` doc — real reconcile math, no Firestore.
+
+    Subclasses the production repo and overrides only storage: every
+    apply_*/bump method runs its real `apply(stats)` closure against a
+    dict of AgencyStats docs, so unit tests assert the same math the
+    emulator integration tests prove end-to-end.
+    """
+
+    def __init__(self) -> None:  # noqa: D107 - never touch the real client
+        self._docs: dict[str, Any] = {}
+        self.rebuild_calls: list[str] = []
+
+    def get(self, agency_id: str):  # type: ignore[override]
+        stats = self._docs.get(agency_id)
+        # fresh copy semantics: callers must not mutate the stored doc
+        if stats is None:
+            return None
+        return AgencyStats.from_record(stats.to_record())
+
+    def save(self, agency_id: str, stats) -> None:  # type: ignore[override]
+        self._docs[agency_id] = AgencyStats.from_record(stats.to_record())
+
+    def _mutate(self, agency_id: str, apply):  # type: ignore[override]
+        stats = self._docs.get(agency_id)
+        if stats is None:
+            stats = AgencyStats()
+            self._docs[agency_id] = stats
+        apply(stats)
+        stats.updated_at = server_now().isoformat()
+        return stats
+
+    def rebuild(self, agency_id: str):  # type: ignore[override]
+        # Unit tests have no Firestore to stream; rebuild = keep whatever the
+        # bumps accumulated (or an empty stamped doc). Source-of-truth rebuild
+        # is proven by the emulator integration tests.
+        self.rebuild_calls.append(agency_id)
+        stats = self._docs.get(agency_id) or AgencyStats()
+        stats.week_stamp = week_stamp()
+        stats.month_stamp = month_stamp()
+        self._docs[agency_id] = stats
+        return stats
 
 
 class FakePlatformRepository:
@@ -716,6 +762,20 @@ class FakeTaskRepository:
 
         page = rows[:limit]
         return [Task.from_record(_id_of(self._bucket(agency_id), r), r) for r in page], None
+
+    def overdue(self, agency_id, *, today, limit=20):
+        """Visible tasks with dueDate <= today, excluding done (real semantics)."""
+        from app.models.task import Task
+
+        rows = [
+            r for r in self._bucket(agency_id).values()
+            if not r.get("isDeleted")
+            and r.get("dueDate")
+            and str(r.get("dueDate")) <= today
+            and r.get("statusKey") != "done"
+        ]
+        rows.sort(key=lambda r: str(r.get("dueDate")))
+        return [Task.from_record(_id_of(self._bucket(agency_id), r), r) for r in rows[:limit]]
 
     def assign(self, agency_id, task_id, *, assignee_uid, actor_uid):
         return self.update(agency_id, task_id, {"assigneeUid": assignee_uid},

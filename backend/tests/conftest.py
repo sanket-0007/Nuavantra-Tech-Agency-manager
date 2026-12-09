@@ -42,6 +42,7 @@ from app.core.deps import (
     get_audit_repository,
     get_invite_repository,
     get_platform_repository,
+    get_stats_repository,
     get_user_repository,
     set_claims_manager,
     set_token_verifier,
@@ -61,6 +62,7 @@ from tests.fakes import (
     FakePlatformRepository,
     FakePresenceRepository,
     FakeServiceRepository,
+    FakeStatsRepository,
     FakeTaskRepository,
     FakeTaskTemplateRepository,
     FakeTimeEntryRepository,
@@ -74,7 +76,8 @@ from tests.fakes import (
 class TestEnv:
     def __init__(self, app, client, verifier, claims, users, agencies, invites, audit, platform,
                  clients=None, services=None, tasks=None, board=None, templates=None,
-                 presence=None, notifications=None, approvals=None, metrics=None, reports=None, time_entries=None):
+                 presence=None, notifications=None, approvals=None, metrics=None, reports=None,
+                 time_entries=None, stats=None):
         self.app = app
         self.client = client
         self.verifier = verifier
@@ -95,6 +98,7 @@ class TestEnv:
         self.metrics = metrics
         self.reports = reports
         self.time_entries = time_entries
+        self.stats = stats
         # Unique per-env XFF so slowapi rate-limit buckets never collide across tests.
         self.ip = f"10.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}.{uuid.uuid4().int % 200}"
 
@@ -160,6 +164,8 @@ def env() -> TestEnv:
     metrics = FakeMetricRepository()
     reports = FakeDailyReportRepository()
     time_entries = FakeTimeEntryRepository()
+    stats = FakeStatsRepository()
+    app.dependency_overrides[get_stats_repository] = lambda: stats
     app.dependency_overrides[get_metric_repository] = lambda: metrics
     app.dependency_overrides[get_daily_report_repository] = lambda: reports
     app.dependency_overrides[get_time_entry_repository] = lambda: time_entries
@@ -187,7 +193,7 @@ def env() -> TestEnv:
     test_env = TestEnv(app, client, verifier, claims, users, agencies, invites, audit, platform,
                        clients, services, tasks, board, templates, presence, notifications,
                        approvals, metrics,
-                       reports, time_entries)
+                       reports, time_entries, stats=stats)
     try:
         yield test_env
     finally:

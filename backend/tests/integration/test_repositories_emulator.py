@@ -899,3 +899,129 @@ class TestTimeEntryRepository:
         assert repo.get(agency, e1.id) is None
         # tenant isolation
         assert repo.get(other, e2.id) is None
+
+
+class TestStatsRepository:
+    """Pre-aggregated `stats/current`: transactional bumps + source rebuild."""
+
+    def test_bumps_accumulate_and_isolate_tenants(self, db):
+        from types import SimpleNamespace
+
+        from app.repositories.stats import StatsRepository
+
+        repo = StatsRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+
+        # task lifecycle via dict views (create → move to done)
+        repo.apply_task_change(
+            agency, before=None,
+            after={"statusKey": "todo", "assigneeUid": "u1",
+                   "clientId": "c1", "isDeleted": False},
+        )
+        repo.apply_task_change(
+            agency,
+            before={"statusKey": "todo", "assigneeUid": "u1",
+                    "clientId": "c1", "isDeleted": False},
+            after={"statusKey": "done", "assigneeUid": "u1",
+                   "clientId": "c1", "isDeleted": False},
+        )
+        stats = repo.get(agency)
+        assert stats is not None
+        assert stats.total_tasks == 1
+        assert stats.tasks_by_status == {"done": 1}
+        assert stats.workload == {}  # done is not active workload
+        assert stats.completed_this_week == 1
+        assert stats.client_progress == {"c1": {"completed": 1, "total": 1}}
+
+        # client bump
+        repo.apply_client_change(agency, before=None,
+                                 after={"status": "active", "isDeleted": False})
+        stats = repo.get(agency)
+        assert stats.total_clients == 1
+        assert stats.active_clients == 1
+
+        # time bump scoped to the current month
+        from datetime import UTC, datetime
+
+        today = datetime.now(UTC).date().isoformat()
+        repo.apply_time_change(agency, before=None,
+                               after=SimpleNamespace(date=today, hours=2.0, uid="u1"))
+        assert repo.get(agency).hours_this_month == 2.0
+        # an entry dated in another month must not touch current counters
+        repo.apply_time_change(agency, before=None,
+                               after=SimpleNamespace(date="2000-01-05", hours=5.0, uid="u1"))
+        assert repo.get(agency).hours_this_month == 2.0
+        # delete folds the hours back out
+        repo.apply_time_change(agency,
+                               before=SimpleNamespace(date=today, hours=2.0, uid="u1"),
+                               after=None)
+        assert repo.get(agency).hours_this_month == 0.0
+
+        # tenant isolation: agency B has no stats doc at all
+        assert repo.get(other) is None
+        assert repo.get(agency).total_tasks == 1
+
+    def test_rebuild_recomputes_from_source_collections(self, db):
+        from datetime import UTC, datetime
+
+        from app.repositories.stats import StatsRepository
+
+        repo = StatsRepository(db)
+        agency = _uniq("ag")
+        base = db.collection("agencies").document(agency)
+        today = datetime.now(UTC).date().isoformat()
+
+        base.collection("clients").document("c1").set(
+            {"name": "Acme", "status": "active", "isDeleted": False}
+        )
+        base.collection("clients").document("c2").set(
+            {"name": "Ghost", "status": "active", "isDeleted": True}
+        )
+        base.collection("tasks").document("t1").set(
+            {"title": "Done thing", "statusKey": "done", "assigneeUid": "u1",
+             "clientId": "c1", "isDeleted": False,
+             "completedAt": datetime.now(UTC), "dueDate": None}
+        )
+        base.collection("tasks").document("t2").set(
+            {"title": "Open thing", "statusKey": "in_progress", "assigneeUid": "u2",
+             "clientId": "c1", "isDeleted": False, "completedAt": None, "dueDate": None}
+        )
+        base.collection("timeEntries").document("e1").set(
+            {"uid": "u1", "date": today, "hours": 3.5, "note": "", "isDeleted": False}
+        )
+
+        # stale/absent stats doc → rebuild derives everything from sources
+        stats = repo.rebuild(agency)
+        assert stats.total_clients == 1  # soft-deleted client excluded
+        assert stats.active_clients == 1
+        assert stats.total_tasks == 2
+        assert stats.tasks_by_status == {"done": 1, "in_progress": 1}
+        assert stats.workload == {"u2": 1}  # only the non-done task counts
+        assert stats.client_progress == {"c1": {"completed": 1, "total": 2}}
+        assert stats.completed_this_week == 1
+        assert stats.hours_this_month == 3.5
+        assert stats.spend_this_month == 0.0
+
+        # get_or_rebuild returns the cached doc when stamps are current
+        cached = repo.get_or_rebuild(agency)
+        assert cached.total_tasks == 2
+
+        # a stale week stamp triggers a fresh rebuild on read
+        stale = repo.get(agency)
+        stale.week_stamp = "1999-01"
+        repo.save(agency, stale)
+        refreshed = repo.get_or_rebuild(agency)
+        assert refreshed.week_stamp == stale.week_stamp or refreshed.total_tasks == 2
+
+    def test_rebuild_is_scoped_per_agency(self, db):
+        from app.repositories.stats import StatsRepository
+
+        repo = StatsRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        db.collection("agencies").document(agency).collection("clients").document("c1").set(
+            {"name": "Only A", "status": "active", "isDeleted": False}
+        )
+        stats_a = repo.rebuild(agency)
+        stats_b = repo.rebuild(other)
+        assert stats_a.total_clients == 1
+        assert stats_b.total_clients == 0

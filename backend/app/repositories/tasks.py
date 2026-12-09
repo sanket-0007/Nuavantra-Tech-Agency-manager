@@ -242,6 +242,25 @@ class TaskRepository:
 
     # ---------------------------------------------------------- comments
 
+    def overdue(
+        self, agency_id: str, *, today: str, limit: int = 20
+    ) -> list[Task]:
+        """Visible tasks with dueDate <= today (any status except done).
+
+        Uses the (isDeleted, dueDate) composite; `done` is filtered in Python
+        because Firestore allows only one range field per query.
+        """
+        col = self._col(agency_id)
+        docs = list(
+            col.where(filter=FieldFilter("isDeleted", "==", False))
+            .where(filter=FieldFilter("dueDate", "<=", today))
+            .order_by("dueDate")
+            .limit(limit * 3)
+            .stream()
+        )
+        items = [Task.from_record(d.id, d.to_dict() or {}) for d in docs]
+        return [t for t in items if t.status_key != "done"][:limit]
+
     def list_comments(self, agency_id: str, task_id: str) -> list[TaskComment]:
         self.require(agency_id, task_id)
         col = self._col(agency_id).document(task_id).collection("comments")

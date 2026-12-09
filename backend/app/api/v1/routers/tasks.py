@@ -17,6 +17,7 @@ from app.core.deps import (
     RequestContext,
     agency_scope,
     get_audit_repository,
+    get_stats_repository,
     require_permission,
 )
 from app.core.errors import AppError
@@ -350,6 +351,7 @@ def create_task(
     repo: TaskRepository = Depends(get_task_repository),
     board_repo: BoardRepository = Depends(get_board_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     board = board_repo.get(scope)
@@ -362,6 +364,8 @@ def create_task(
     created = repo.create(
         scope, {**data, "statusKey": status_key, "createdBy": ctx.verified.uid}
     )
+    stats_repo.apply_task_change(scope,
+                                             before=None, after=created)
     _audit(audit, ctx, action="task.created", target_id=created.id,
            changes={"title": ("", created.title)})
     return _task_out(created)
@@ -390,6 +394,7 @@ def update_task(
     repo: TaskRepository = Depends(get_task_repository),
     board_repo: BoardRepository = Depends(get_board_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     changes = payload.model_dump(exclude_unset=True)
@@ -401,14 +406,17 @@ def update_task(
     if changes.get("recurrence") == "none":
         changes["recurrence"] = None
     extra: dict[str, Any] = {}
+    before = repo.require(scope, task_id)
     if changes.get("statusKey") == "done":
-        extra["completedAt"] = repo.require(scope, task_id).completed_at or server_now()
+        extra["completedAt"] = before.completed_at or server_now()
     elif "statusKey" in changes and changes["statusKey"] != "done":
         extra["completedAt"] = None
     updated = repo.update(
         scope, task_id, changes, actor_uid=ctx.verified.uid,
         expected_version=expected, extra_version_fields=extra,
     )
+    stats_repo.apply_task_change(scope,
+                                             before=before, after=updated)
     _audit(audit, ctx, action="task.updated", target_id=task_id,
            changes={k: ("-", str(v)) for k, v in changes.items()})
     return _task_out(updated)
@@ -428,16 +436,23 @@ def move_task(
     repo: TaskRepository = Depends(get_task_repository),
     board_repo: BoardRepository = Depends(get_board_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     _ensure_status(board_repo.get(scope), payload.statusKey)
+    before = repo.require(scope, task_id)
     moved = repo.move(
         scope, task_id, status_key=payload.statusKey, position=payload.position,
         actor_uid=ctx.verified.uid, expected_version=payload.expectedVersion,
     )
+    stats_repo.apply_task_change(scope,
+                                             before=before, after=moved)
     successor = None
     if moved.status_key == "done":
         successor = _spawn_recurring(repo, scope, moved, actor_uid=ctx.verified.uid)
+        if successor is not None:
+            stats_repo.apply_task_change(scope,
+                                                     before=None, after=successor)
     _audit(audit, ctx, action="task.moved", target_id=task_id,
            changes={"statusKey": ("-", payload.statusKey),
                     "recurringSpawned": (False, successor is not None)})
@@ -455,10 +470,14 @@ def assign_task(
     repo: TaskRepository = Depends(get_task_repository),
     notifications=Depends(get_notification_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
+    before = repo.require(scope, task_id)
     updated = repo.assign(scope, task_id, assignee_uid=payload.assigneeUid,
                           actor_uid=ctx.verified.uid)
+    stats_repo.apply_task_change(scope,
+                                             before=before, after=updated)
     _audit(audit, ctx, action="task.assigned", target_id=task_id,
            changes={"assigneeUid": ("-", str(payload.assigneeUid))})
     if payload.assigneeUid and payload.assigneeUid != ctx.verified.uid:
@@ -480,12 +499,20 @@ def bulk_assign(
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
+    before_map = {
+        t.id: t for t in (repo.get(scope, tid) for tid in payload.taskIds) if t
+    }
     updated = repo.bulk_assign(
         scope, payload.taskIds, assignee_uid=payload.assigneeUid,
         actor_uid=ctx.verified.uid,
     )
+    for tid in updated:
+        stats_repo.apply_task_change(scope,
+                                     before=before_map.get(tid),
+                                     after=repo.get(scope, tid))
     _audit(audit, ctx, action="task.bulk_assigned", target_id="batch",
            changes={"count": (0, len(updated)), "assigneeUid": ("-", str(payload.assigneeUid))})
     return {"updated": updated, "count": len(updated)}
@@ -504,10 +531,13 @@ def delete_task(
     ctx: RequestContext = Depends(require_permission(Permission.TASKS_WRITE)),
     repo: TaskRepository = Depends(get_task_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> Response:
     scope = agency_scope(ctx)
-    repo.require(scope, task_id)
+    snapshot = repo.require(scope, task_id)
     repo.soft_delete(scope, task_id)
+    stats_repo.apply_task_change(scope,
+                                             before=snapshot, after=None)
     _audit(audit, ctx, action="task.deleted", target_id=task_id,
            changes={"isDeleted": (False, True)})
     return Response(status_code=status.HTTP_204_NO_CONTENT)

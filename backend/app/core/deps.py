@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from fastapi import Depends, Request
 
@@ -19,6 +20,9 @@ from app.core.cache import TTLCache
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.permissions import Permission, effective_permissions
+
+if TYPE_CHECKING:
+    from app.repositories.stats import StatsRepository
 from app.core.security import ClaimsManager, TokenVerifier, VerifiedUser
 
 # ---- provider singletons (overridden in tests via hooks) -----------------------
@@ -82,6 +86,13 @@ def get_audit_repository():
     from app.repositories.audit import AuditRepository
 
     return AuditRepository()
+
+
+def get_stats_repository() -> StatsRepository:
+    """Pre-aggregated dashboard stats (`agencies/{aid}/stats/current`)."""
+    from app.repositories.stats import StatsRepository as _StatsRepository
+
+    return _StatsRepository()
 
 
 def get_platform_repository():

@@ -316,3 +316,59 @@ describe("timeEntries: deny-by-default, backend-only", () => {
     await assertFails(getDoc(doc(anonymous(), path)));
   });
 });
+
+describe("stats/current: deny-by-default, backend-only aggregates", () => {
+  const path = `agencies/${AGENCY_A}/stats/current`;
+  const STATS = {
+    totalClients: 3,
+    totalTasks: 7,
+    tasksByStatus: { todo: 4, in_progress: 2, done: 1 },
+    updatedAt: "2026-12-08T18:00:00+00:00",
+    schemaVersion: 1
+  };
+
+  it("seeds an aggregate doc (admin SDK bypasses rules)", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), STATS);
+    });
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const snap = await ctx.firestore().doc(path).get();
+      expect(snap.exists).toBe(true);
+    });
+  });
+
+  it("employee cannot read or write the stats doc", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), STATS);
+    });
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(employeeA().doc(path).set({ totalTasks: 999 }));
+    await assertFails(employeeA().doc(path).update({ totalTasks: 999 }));
+    await assertFails(employeeA().doc(path).delete());
+  });
+
+  it("agency owner cannot touch stats from the browser either (backend API only)", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), STATS);
+    });
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(ownerA().doc(path).set({ totalTasks: 0 }));
+    await assertFails(ownerA().doc(path).delete());
+  });
+
+  it("other-agency owner and superAdmin are denied too", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), STATS);
+    });
+    await assertFails(getDoc(doc(ownerB(), path)));
+    await assertFails(getDoc(doc(superAdmin(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+  });
+
+  it("a different agency cannot overwrite A's stats", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), STATS);
+    });
+    await assertFails(ownerB().doc(path).set({ totalTasks: 0 }));
+  });
+});

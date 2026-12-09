@@ -15,6 +15,7 @@ from app.core.deps import (
     RequestContext,
     agency_scope,
     get_audit_repository,
+    get_stats_repository,
     require_permission,
 )
 from app.core.errors import AppError
@@ -117,6 +118,7 @@ def create_client(
     ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
     repo: ClientRepository = Depends(get_client_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> ClientOut:
     client_id = new_doc_id()
     data = payload.model_dump()
@@ -124,6 +126,8 @@ def create_client(
     data["brandKit"] = brand or {}
     data["nameLower"] = data["name"].lower()
     created = repo.create(agency_scope(ctx), data, client_id=client_id)
+    stats_repo.apply_client_change(agency_scope(ctx),
+                                               before=None, after=created)
     _audit(audit, ctx, action="client.created", target_type="client",
            target_id=client_id, changes={"name": ("", created.name)})
     return _client_out(created)
@@ -152,6 +156,7 @@ def update_client(
     ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
     repo: ClientRepository = Depends(get_client_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> ClientOut:
     scope = agency_scope(ctx)
     existing = repo.require(scope, client_id)
@@ -163,6 +168,8 @@ def update_client(
     if "name" in changes:
         changes["nameLower"] = changes["name"].lower()
     updated = repo.update(scope, client_id, changes)
+    stats_repo.apply_client_change(scope,
+                                               before=existing, after=updated)
     _audit(audit, ctx, action="client.updated", target_type="client",
            target_id=client_id,
            changes={k: (str(existing.name) if k == "name" else "-", str(v))
@@ -251,10 +258,13 @@ def delete_client(
     ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
     repo: ClientRepository = Depends(get_client_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> Response:
     scope = agency_scope(ctx)
-    repo.require(scope, client_id)
+    snapshot = repo.require(scope, client_id)
     repo.soft_delete(scope, client_id, actor_uid=ctx.verified.uid)
+    stats_repo.apply_client_change(scope,
+                                               before=snapshot, after=None)
     _audit(audit, ctx, action="client.deleted", target_type="client",
            target_id=client_id, changes={"isDeleted": (False, True)})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -269,12 +279,16 @@ def restore_client(
     ctx: RequestContext = Depends(require_permission(Permission.CLIENTS_WRITE)),
     repo: ClientRepository = Depends(get_client_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> ClientOut:
     scope = agency_scope(ctx)
     existing = repo.require(scope, client_id)
     if not existing.is_deleted:
         raise AppError("CLIENT_NOT_DELETED", "Client is not deleted.", 409)
     repo.restore(scope, client_id)
+    restored = repo.require(scope, client_id)
+    stats_repo.apply_client_change(scope,
+                                               before=existing, after=restored)
     _audit(audit, ctx, action="client.restored", target_type="client",
            target_id=client_id, changes={"isDeleted": (True, False)})
     return _client_out(repo.require(scope, client_id))

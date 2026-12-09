@@ -17,6 +17,7 @@ from app.core.deps import (
     RequestContext,
     agency_scope,
     get_audit_repository,
+    get_stats_repository,
     get_user_repository,
     require_permission,
 )
@@ -30,6 +31,7 @@ from app.models.metric import (
     METRIC_PLATFORMS,
     derive_ratios,
 )
+from app.models.stats import month_stamp
 from app.repositories.metrics import MetricRepository
 from app.repositories.users import UserRepository
 from app.services.connectors import list_connectors
@@ -283,6 +285,7 @@ def import_metrics_csv(
     repo: MetricRepository = Depends(get_metric_repository),
     users=Depends(get_user_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     """CSV import: dryRun → preview (mapping/validation/errors, nothing written);
     otherwise commit every valid row as ONE batch with row-hash dedup."""
@@ -352,6 +355,8 @@ def import_metrics_csv(
     batch_id = new_doc_id()
     imported = 0
     skipped = 0
+    current_month = month_stamp()
+    committed_spend = 0.0
     for row in preview.rows:
         _, created = repo.create(
             scope,
@@ -366,9 +371,15 @@ def import_metrics_csv(
         )
         if created:
             imported += 1
+            if str(row.date)[:7] == current_month:
+                committed_spend += float(row.counters.get("spend") or 0)
         else:
             skipped += 1
 
+    if committed_spend:
+        stats_repo.bump_counters(
+            scope, spend_delta=round(committed_spend, 2)
+        )
     audit.append_activity(
         scope,
         {"actorUid": ctx.uid, "actorRole": ctx.role,
@@ -395,6 +406,7 @@ def undo_import(
     ctx: RequestContext = Depends(require_permission(Permission.METRICS_WRITE)),
     repo: MetricRepository = Depends(get_metric_repository),
     audit=Depends(get_audit_repository),
+    stats_repo=Depends(get_stats_repository),
 ) -> dict:
     scope = agency_scope(ctx)
     validate_doc_id(batch_id, field="batchId")
@@ -402,7 +414,17 @@ def undo_import(
     if not rows:
         raise AppError("BATCH_NOT_FOUND", "Import batch not found.", 404)
     # Employees may only undo batches whose rows are all theirs + assigned.
+    current_month = month_stamp()
+    undone_spend = sum(
+        float((r.counters or {}).get("spend") or 0)
+        for r in rows
+        if str(r.date)[:7] == current_month
+    )
     deleted = repo.delete_batch(scope, batch_id)
+    if undone_spend:
+        stats_repo.bump_counters(
+            scope, spend_delta=-round(undone_spend, 2)
+        )
     audit.append_activity(
         scope,
         {"actorUid": ctx.uid, "actorRole": ctx.role,
