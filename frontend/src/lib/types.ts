@@ -330,3 +330,71 @@ export interface TimeEntry {
   createdAt: string | null;
   updatedAt: string | null;
 }
+
+/* ---------------------------------------------------- admin overview (§17.4) */
+
+export interface OverviewCards {
+  totalClients: number;
+  activeClients: number;
+  totalTasks: number;
+  tasksInProgress: number;
+  completedThisWeek: number;
+  spendThisMonth: number;
+  hoursThisMonth: number;
+  overdueTasks: number;
+  awaitingApproval: number;
+  employeesWorkingNow: number;
+}
+
+export interface OverviewTaskBrief {
+  id: string;
+  title: string;
+  clientId: string | null;
+  assigneeUid: string | null;
+  statusKey: string;
+  dueDate: string | null;
+  priority: string;
+}
+
+export interface AdminOverview {
+  cards: OverviewCards;
+  charts: {
+    tasksByStatus: { key: string; label: string; count: number }[];
+    workload: { uid: string; name: string; activeTasks: number }[];
+    clientProgress: { clientId: string; name: string; completed: number; total: number }[];
+    monthly: {
+      month: string | null;
+      impressions: number;
+      clicks: number;
+      leads: number;
+      spend: number;
+    }[];
+    approvals: { byResponse: Record<string, number>; avgTurnaroundDays: number | null };
+  };
+  alerts: {
+    overdueTasks: OverviewTaskBrief[];
+    staleApprovals: {
+      id: string;
+      title: string;
+      clientId: string | null;
+      daysWaiting: number;
+      channel: string;
+    }[];
+    idleEmployees: { uid: string; name: string; state: string; updatedAt: string | null }[];
+    inactiveClients: { clientId: string; name: string }[];
+    missingReports: { uid: string; name: string }[];
+  };
+  teamBoard: {
+    uid: string;
+    name: string;
+    state: string;
+    taskId: string | null;
+    taskTitle: string | null;
+    clientName: string | null;
+    statusKey: string | null;
+    updatedAt: string | null;
+    fresh: boolean;
+  }[];
+  generatedAt: string;
+  statsUpdatedAt: string | null;
+}

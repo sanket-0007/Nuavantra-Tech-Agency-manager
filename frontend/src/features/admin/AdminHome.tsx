@@ -18,6 +18,7 @@ import {
   PageError
 } from "@/components/shell/DashboardShell";
 import { AdminNav } from "@/components/shell/AdminNav";
+import OverviewCommandCenter from "@/features/admin/OverviewCommandCenter";
 import { Link } from "react-router-dom";
 import { ROUTES } from "@/lib/routes";
 
@@ -346,15 +347,13 @@ export default function AdminHome() {
         </Card>
       </div>
 
-      <div className="mt-6">
+      <OverviewCommandCenter />
+
+      <div className="mt-2">
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
           Modules
         </h2>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <ComingSoonCard
-            title="Overview command center"
-            detail="Live team board, charts and alerts — built on real aggregates in the next phase."
-          />
           <Link to={ROUTES.adminClients} className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700">
             <div>
               <h3 className="font-semibold text-slate-800 dark:text-slate-200">Clients</h3>
