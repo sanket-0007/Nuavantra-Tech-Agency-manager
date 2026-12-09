@@ -23,6 +23,7 @@ from app.api.v1.routers.client_reports import get_monthly_report_repository
 from app.api.v1.routers.clients import get_client_repository, get_service_repository
 from app.api.v1.routers.finance import get_invoice_repository
 from app.api.v1.routers.metrics import get_metric_repository
+from app.api.v1.routers.presence import get_presence_repository
 from app.api.v1.routers.reporting import (
     get_daily_report_repository,
     get_time_entry_repository,
@@ -127,6 +128,24 @@ def _rows_to_csv(rows: list[dict[str, Any]]) -> str:
     return buf.getvalue()
 
 
+def _task_comments(tasks, agency_id: str, task_rows: list[Any]) -> list[dict[str, Any]]:
+    """Flatten task comments (subcollection) for export — brief §17.5.
+
+    Bounded: ≤200 comments per task and ≤MAX_ROWS_PER_COLLECTION overall.
+    """
+    out: list[dict[str, Any]] = []
+    for t in task_rows:
+        tid = str(getattr(t, "id", None) or (t.get("id") if isinstance(t, dict) else "") or "")
+        if not tid:
+            continue
+        for c in list(tasks.list_comments(agency_id, tid))[:200]:
+            rec = c.to_record() if hasattr(c, "to_record") else dict(c)
+            out.append({"taskId": tid, **rec})
+            if len(out) >= MAX_ROWS_PER_COLLECTION:
+                return out
+    return out
+
+
 def _collect_agency(
     agency_id: str,
     *,
@@ -141,17 +160,21 @@ def _collect_agency(
     time_entries,
     invoices,
     monthly_reports,
+    presence,
 ) -> dict[str, Any]:
     agency = agencies.get_by_id(agency_id)
     if agency is None:
         raise AppError("NOT_FOUND", "Agency not found.", 404)
     agency = {"id": agency_id, **agency}
+    task_rows = _drain(tasks.list_tasks, agency_id)
     return {
         "agency": _jsonable(agency),
         "employees": _jsonable(_drain(users.list_by_agency, agency_id)),
         "clients": _jsonable(_drain(clients.list, agency_id)),
         "services": _jsonable(_drain(services.list, agency_id)),
-        "tasks": _jsonable(_drain(tasks.list_tasks, agency_id)),
+        "tasks": _jsonable(task_rows),
+        "taskComments": _jsonable(_task_comments(tasks, agency_id, task_rows)),
+        "presence": _jsonable(presence.list_agency(agency_id)),
         "taskTemplates": _jsonable(_drain(templates.list, agency_id)),
         "metrics": _jsonable(_drain(metrics.list_metrics, agency_id)),
         "dailyReports": _jsonable(_drain(daily_reports.list_reports, agency_id)),
@@ -177,6 +200,7 @@ def export_agency(
     time_entries=Depends(get_time_entry_repository),
     invoices=Depends(get_invoice_repository),
     monthly_reports=Depends(get_monthly_report_repository),
+    presence=Depends(get_presence_repository),
     _rl: None = Depends(rate_limit(EXPORT_RATE)),
 ) -> dict[str, Any]:
     """Owner-only full-agency export (JSON or CSV bundle), re-auth gated."""
@@ -199,6 +223,7 @@ def export_agency(
         time_entries=time_entries,
         invoices=invoices,
         monthly_reports=monthly_reports,
+        presence=presence,
     )
     generated_at = datetime.now(UTC).isoformat()
     audit.append_activity(
@@ -240,6 +265,7 @@ def export_self(
     tasks=Depends(get_task_repository),
     daily_reports=Depends(get_daily_report_repository),
     time_entries=Depends(get_time_entry_repository),
+    presence=Depends(get_presence_repository),
     _rl: None = Depends(rate_limit(EXPORT_RATE)),
 ) -> dict[str, Any]:
     """Personal privacy export: everything this user produced (§17.5)."""
@@ -252,10 +278,18 @@ def export_self(
         "timeEntries": _jsonable(_drain(time_entries.list_entries, ctx.agency_id or "", uid=ctx.uid))
         if ctx.agency_id
         else [],
-        "assignedTasks": _jsonable(_drain(tasks.list_tasks, ctx.agency_id or "", assignee=ctx.uid))
-        if ctx.agency_id
-        else [],
+        "assignedTasks": [],
+        "taskComments": [],
+        "presence": None,
     }
+    if ctx.agency_id:
+        assigned = _drain(tasks.list_tasks, ctx.agency_id, assignee=ctx.uid)
+        payload["assignedTasks"] = _jsonable(assigned)
+        payload["taskComments"] = _jsonable(
+            _task_comments(tasks, ctx.agency_id, assigned)
+        )
+        own_presence = presence.get(ctx.agency_id, ctx.uid)
+        payload["presence"] = _jsonable(own_presence) if own_presence else None
     if ctx.agency_id:
         payload["activity"] = _jsonable(
             _drain(audit.list_activity, ctx.agency_id, actor_uid=ctx.uid)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import EmployeeMetricsPage from "@/features/employee/EmployeeMetricsPage";
@@ -21,11 +21,14 @@ vi.mock("@/lib/api", () => ({
   }
 }));
 
+let mePermissions: string[] = [];
+
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
     me: {
       user: { uid: "emp1", email: "emp@x.com", displayName: "Eve", role: "employee" },
-      agency: { id: "ag1", name: "Test Agency", status: "active" }
+      agency: { id: "ag1", name: "Test Agency", status: "active" },
+      permissions: mePermissions
     },
     signOut: vi.fn(),
     loadMe: vi.fn()
@@ -102,6 +105,7 @@ function mockApi() {
 describe("EmployeeMetricsPage", () => {
   beforeEach(() => {
     apiMock.mockReset();
+    mePermissions = [];
     mockApi();
   });
 
@@ -169,6 +173,26 @@ describe("EmployeeMetricsPage", () => {
         expect.objectContaining({ method: "POST" })
       );
     });
+  });
+
+  it("hides the Spend column without adSpend:read", async () => {
+    renderPage("/employee/metrics", <EmployeeMetricsPage />);
+    await screen.findByRole("option", { name: "Acme Co" });
+    fireEvent.change(screen.getByTestId("em-client"), { target: { value: "c1" } });
+    const rows = await screen.findByTestId("em-rows");
+    // wait for the table itself before asserting on its headers
+    expect(await within(rows).findByText("CTR")).toBeInTheDocument();
+    expect(within(rows).queryByText("Spend")).not.toBeInTheDocument();
+  });
+
+  it("shows the Spend column once the owner grants adSpend:read", async () => {
+    mePermissions = ["adSpend:read"];
+    renderPage("/employee/metrics", <EmployeeMetricsPage />);
+    await screen.findByRole("option", { name: "Acme Co" });
+    fireEvent.change(screen.getByTestId("em-client"), { target: { value: "c1" } });
+    const rows = await screen.findByTestId("em-rows");
+    expect(await within(rows).findByText("Spend")).toBeInTheDocument();
+    expect(within(rows).getByText("5")).toBeInTheDocument(); // spend value
   });
 
   it("rejects oversized CSV before any request", async () => {

@@ -12,7 +12,6 @@ import { formatDate } from "@/lib/utils";
 import type { InviteCreated, InviteSummary, MeResponse, Paged } from "@/lib/types";
 import { useAuth } from "@/hooks/useAuth";
 import {
-  ComingSoonCard,
   DashboardShell,
   LoadingBlock,
   PageError
@@ -410,10 +409,15 @@ export default function AdminHome() {
             </div>
             <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
           </Link>
-          <ComingSoonCard
-            title="Reports"
-            detail="Monthly client reports, print/PDF view and weekly team summaries."
-          />
+          <Link to={ROUTES.adminReports} className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700">
+            <div>
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200">Reports</h3>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                Monthly client reports, print/PDF view and weekly team summaries.
+              </p>
+            </div>
+            <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">Open →</span>
+          </Link>
         </div>
       </div>
     </DashboardShell>

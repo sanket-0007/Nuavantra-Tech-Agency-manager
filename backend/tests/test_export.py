@@ -272,3 +272,83 @@ def test_deletion_request_rate_limit(env):
         "/api/v1/agencies/me/deletion-request", json={"confirmName": name}, headers=h
     )
     assert res.status_code == 429
+
+
+# ------------------------------------------------- task comments + presence
+
+
+def test_agency_export_includes_task_comments_and_presence(env):
+    token, aid = _admin(env)
+    h = env.headers(token)
+    client = _client(env, h)
+    task = _task(env, h, client["id"])
+
+    res = env.client.post(
+        f"/api/v1/tasks/{task['id']}/comments",
+        json={"body": "Design ready for review"},
+        headers=h,
+    )
+    assert res.status_code == 201, res.text
+
+    env.presence.set_status(aid, "owner-x", status="working", display_name="Owner")
+
+    env.verifier.set_auth_time(token, 60)
+    res = env.client.post(
+        "/api/v1/export/agency", json={"format": "json"}, headers=h
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+
+    comments = data.get("taskComments")
+    assert comments, "task comments are part of the export"
+    assert comments[0]["taskId"] == task["id"]
+    assert comments[0]["body"] == "Design ready for review"
+    assert "authorUid" in comments[0]
+
+    presence = data.get("presence")
+    assert presence, "presence snapshots are part of the export"
+    assert any(p.get("uid") == "owner-x" for p in presence)
+
+
+def test_self_export_includes_assigned_task_comments_and_own_presence(env):
+    aid = f"ag-{uuid.uuid4().hex[:8]}"
+    env.add_agency(aid, status="active")
+    admin_token, _ = _admin_owner_in(env, aid)
+    h = env.headers(admin_token)
+    client = _client(env, h)
+    task = _task(env, h, client["id"])
+
+    emp_token, emp_uid = _employee(env, aid)
+    # assign the task to the employee
+    res = env.client.post(
+        f"/api/v1/tasks/{task['id']}/assign",
+        json={"assigneeUid": emp_uid},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    res = env.client.post(
+        f"/api/v1/tasks/{task['id']}/comments",
+        json={"body": "Picked this up"},
+        headers=env.headers(emp_token),
+    )
+    assert res.status_code == 201, res.text
+    env.presence.set_status(aid, emp_uid, status="working")
+
+    env.verifier.set_auth_time(emp_token, 60)
+    res = env.client.post(
+        "/api/v1/export/self", json={"format": "json"}, headers=env.headers(emp_token)
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()["data"]
+    assert data["assignedTasks"], "own assigned tasks included"
+    assert data["taskComments"], "comments on own tasks included"
+    assert data["taskComments"][0]["body"] == "Picked this up"
+    assert data["presence"] and data["presence"]["uid"] == emp_uid
+
+
+def _admin_owner_in(env, aid):
+    """Register an owner inside an existing agency."""
+    uid = f"own-{uuid.uuid4().hex[:6]}"
+    token = env.register_user(uid, role="agencyAdmin", agency_id=aid)
+    env.agencies.update(aid, {"ownerId": uid})
+    return token, uid

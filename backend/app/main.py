@@ -135,11 +135,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=settings.origin_list,  # strict allowlist, never "*"
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Request-Id",
+            "X-Firebase-AppCheck",
+        ],
         expose_headers=["X-Request-Id", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"],
         max_age=600,
     )
     app.add_middleware(RequestContextMiddleware)
+
+    # Firebase App Check gate: when APP_CHECK_ENFORCED=true every /api call
+    # must present a valid X-Firebase-AppCheck token (reCAPTCHA v3 from the
+    # web client). Health stays open for uptime probes. With enforcement off
+    # a *presented* token is still verified — bad tokens are never trusted.
+    @app.middleware("http")
+    async def app_check_gate(request: Request, call_next):
+        settings = get_settings()
+        path = request.url.path
+        if path.startswith("/api/") and path != "/api/v1/health":
+            token = request.headers.get("x-firebase-appcheck", "")
+            if settings.app_check_enforced and not token:
+                rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+                return _json_error(
+                    403,
+                    "APP_CHECK_REQUIRED",
+                    "Missing App Check token.",
+                    rid,
+                )
+            if token:
+                from app.core.app_check import verify_app_check_token
+
+                try:
+                    verify_app_check_token(token)
+                except AppError as exc:
+                    rid = request.headers.get("x-request-id") or uuid.uuid4().hex
+                    return _json_error(403, exc.code, exc.message, rid)
+        return await call_next(request)
 
     # CSP is permissive enough for Firebase auth SDK + reCAPTCHA, strict for everything else.
     @app.middleware("http")

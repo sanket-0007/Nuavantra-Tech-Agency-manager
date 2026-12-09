@@ -274,17 +274,25 @@ def _map_row(
     )
 
 
-def export_csv(rows: list[dict[str, Any]]) -> str:
+RATIO_FIELDS = ("ctr", "cpc", "cpm", "cpl", "roas")
+
+
+def export_csv(
+    rows: list[dict[str, Any]], *, exclude_fields: frozenset[str] = frozenset()
+) -> str:
     """CSV export with formula-injection protection (brief §17.2).
 
     Every cell that a spreadsheet would evaluate as a formula (=, +, -, @, tab,
     CR) is prefixed with a single quote BEFORE the value is written out.
+    `exclude_fields` drops columns entirely — used to keep spend-derived data
+    out of exports for employees without `adSpend:read`.
     """
+    counter_fields = [k for k in COUNTER_FIELDS if k not in exclude_fields]
+    ratio_fields = [k for k in RATIO_FIELDS if k not in exclude_fields]
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(
-        ["date", "platform", "category", "clientId", *COUNTER_FIELDS,
-         "ctr", "cpc", "cpm", "cpl", "roas"]
+        ["date", "platform", "category", "clientId", *counter_fields, *ratio_fields]
     )
     for row in rows:
         counters = row.get("counters") or {}
@@ -302,12 +310,8 @@ def export_csv(rows: list[dict[str, Any]]) -> str:
                 fmt(row.get("platform")),
                 fmt(row.get("category")),
                 fmt(row.get("clientId")),
-                *[fmt(counters.get(k, 0)) for k in COUNTER_FIELDS],
-                fmt(ratios.get("ctr")),
-                fmt(ratios.get("cpc")),
-                fmt(ratios.get("cpm")),
-                fmt(ratios.get("cpl")),
-                fmt(ratios.get("roas")),
+                *[fmt(counters.get(k, 0)) for k in counter_fields],
+                *[fmt(ratios.get(k)) for k in ratio_fields],
             ]
         )
     return out.getvalue()

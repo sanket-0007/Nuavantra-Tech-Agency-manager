@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 import { EmployeePage } from "@/features/employee/EmployeeTabBar";
 import { useSetPresence } from "@/hooks/useRealtime";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarCheck, ClipboardList, PlayCircle } from "lucide-react";
+import { Bell, CalendarCheck, ClipboardList, PlayCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { ROUTES } from "@/lib/routes";
+import { Link } from "react-router-dom";
+import type { KanbanBoardData } from "@/lib/types";
 
 type TeamPaged = {
   items: Array<{
@@ -19,7 +22,6 @@ type TeamPaged = {
   nextCursor: string | null;
 };
 import {
-  ComingSoonCard,
   DashboardShell,
   LoadingBlock,
   PageError
@@ -35,6 +37,18 @@ export default function EmployeeHome() {
     queryKey: ["employees"],
     queryFn: () => api<TeamPaged>("/employees?limit=25")
   });
+
+  // real task data for the home cards (same board the tasks page renders)
+  const boardQ = useQuery({
+    queryKey: ["kanban", "home"],
+    queryFn: () => api<KanbanBoardData>("/tasks/board")
+  });
+  const today = new Date().toISOString().slice(0, 10);
+  const allTasks = boardQ.data ? Object.values(boardQ.data.columns).flat() : [];
+  const mineOpen = allTasks.filter(
+    (t) => t.assigneeUid === me?.user.uid && !t.completedAt
+  );
+  const dueToday = mineOpen.filter((t) => t.dueDate === today);
 
   return (
     <EmployeePage>
@@ -52,7 +66,7 @@ export default function EmployeeHome() {
         </p>
       </div>
 
-      {/* Start working — honest placeholder until tasks land */}
+      {/* Start working — presence status lives in the controls above */}
       <Card className="mb-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -60,13 +74,19 @@ export default function EmployeeHome() {
               <PlayCircle className="h-6 w-6" aria-hidden />
             </span>
             <div>
-              <CardTitle>Currently working on</CardTitle>
+              <CardTitle>Ready to work?</CardTitle>
               <CardDescription>
-                The &ldquo;Start working&rdquo; button activates with your first task (next phase).
+                Use &ldquo;Start working&rdquo; above to set your status — your owner sees it live
+                on the team board. Pick up tasks from the Kanban board.
               </CardDescription>
             </div>
           </div>
-          <Badge variant="neutral">No active task</Badge>
+          <Link
+            to={ROUTES.employeeTasks}
+            className="text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          >
+            Open board →
+          </Link>
         </div>
       </Card>
 
@@ -76,9 +96,32 @@ export default function EmployeeHome() {
             <CalendarCheck className="h-5 w-5 text-brand-600 dark:text-brand-400" aria-hidden />
             <CardTitle>Due today</CardTitle>
           </div>
-          <div className="mt-4 flex h-24 items-center justify-center rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 dark:border-slate-700">
-            Tasks appear here once your owner adds them — coming in the next phase.
-          </div>
+          {boardQ.isLoading ? (
+            <div className="mt-4 flex h-24 items-center justify-center text-sm text-slate-500">
+              Loading your tasks…
+            </div>
+          ) : boardQ.isError ? (
+            <div className="mt-4 flex h-24 items-center justify-center text-sm text-slate-500">
+              Could not load tasks.
+            </div>
+          ) : dueToday.length === 0 ? (
+            <div className="mt-4 flex h-24 items-center justify-center rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 dark:border-slate-700">
+              Nothing due today 🎉
+            </div>
+          ) : (
+            <ul className="mt-3 space-y-1.5">
+              {dueToday.slice(0, 4).map((t) => (
+                <li key={t.id} className="truncate rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+                  {t.title}
+                </li>
+              ))}
+              {dueToday.length > 4 && (
+                <li className="px-1 text-xs text-slate-500">
+                  +{dueToday.length - 4} more
+                </li>
+              )}
+            </ul>
+          )}
         </Card>
 
         <Card>
@@ -86,27 +129,62 @@ export default function EmployeeHome() {
             <ClipboardList className="h-5 w-5 text-brand-600 dark:text-brand-400" aria-hidden />
             <CardTitle>My tasks</CardTitle>
           </div>
-          <div className="mt-4 flex h-24 items-center justify-center rounded-lg border border-dashed border-slate-300 text-sm text-slate-500 dark:border-slate-700">
-            Kanban and list views arrive with the tasks module.
+          <div className="mt-4 flex h-24 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800">
+            <span className="text-3xl font-bold text-slate-900 dark:text-slate-100">
+              {boardQ.data ? mineOpen.length : "—"}
+            </span>
+            <span className="text-xs text-slate-500">open tasks assigned to you</span>
           </div>
+          <Link
+            to={ROUTES.employeeTasks}
+            className="mt-3 inline-block text-sm font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          >
+            Open Kanban board →
+          </Link>
         </Card>
 
-        <ComingSoonCard
-          title="Assigned clients"
-          detail="Basic info, brand kit and Live Links for the clients you handle."
-        />
-        <ComingSoonCard
-          title="Daily report"
-          detail="Done today / pending / blockers / hours — your own records only."
-        />
-        <ComingSoonCard
-          title="Time entries"
-          detail="Log time against tasks, visible to your owner."
-        />
-        <ComingSoonCard
-          title="Notifications"
-          detail="New tasks, mentions, approvals and deadlines."
-        />
+        <Link
+          to={ROUTES.employeeClients}
+          className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700"
+        >
+          <div>
+            <h3 className="font-semibold text-slate-800 dark:text-slate-200">Assigned clients</h3>
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              Basic info, brand kit and Live Links for the clients you handle.
+            </p>
+          </div>
+          <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">
+            Open →
+          </span>
+        </Link>
+
+        <Link
+          to={ROUTES.employeeReports}
+          className="card flex h-full flex-col justify-between p-6 hover:border-brand-300 dark:hover:border-brand-700"
+        >
+          <div>
+            <h3 className="font-semibold text-slate-800 dark:text-slate-200">
+              Daily report &amp; time
+            </h3>
+            <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+              Your report for today, earlier days and time entries — your own records only.
+            </p>
+          </div>
+          <span className="mt-4 text-sm font-semibold text-brand-700 dark:text-brand-300">
+            Open →
+          </span>
+        </Link>
+
+        <Card>
+          <div className="flex items-center gap-2">
+            <Bell className="h-5 w-5 text-brand-600 dark:text-brand-400" aria-hidden />
+            <CardTitle>Notifications</CardTitle>
+          </div>
+          <CardDescription>
+            New tasks, mentions, approvals and deadlines arrive live in the bell 🔔 in the top
+            bar — click it any time to catch up.
+          </CardDescription>
+        </Card>
       </div>
 
       {/* Teammates — real data from the API */}

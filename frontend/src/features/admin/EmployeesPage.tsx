@@ -56,7 +56,7 @@ const TOGGLEABLE = [
 const GRANTABLE_GROUPS: { label: string; perms: readonly string[] }[] = [
   { label: "Clients & services", perms: ["clients:read", "clients:write", "services:read", "services:write"] },
   { label: "Tasks & approvals", perms: ["tasks:read", "tasks:write", "approvals:write"] },
-  { label: "Metrics & reports", perms: ["metrics:read", "metrics:write", "dailyReports:read", "dailyReports:write", "reports:read", "finance:read"] },
+  { label: "Metrics & reports", perms: ["metrics:read", "metrics:write", "adSpend:read", "dailyReports:read", "dailyReports:write", "reports:read", "finance:read"] },
   { label: "Agency", perms: ["agency:read", "agency:update", "employees:read", "employees:invite", "employees:update", "settings:write", "timeEntries:write", "notifications:read", "presence:read"] }
 ];
 

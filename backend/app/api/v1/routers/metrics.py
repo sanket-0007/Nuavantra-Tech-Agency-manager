@@ -72,6 +72,33 @@ def _out(m) -> dict[str, Any]:
     }
 
 
+def _ad_spend_visible(ctx: RequestContext) -> bool:
+    """adSpend:read — owner-granted opt-in; employees default to hidden."""
+    return Permission.AD_SPEND_READ in ctx.permissions
+
+
+# Ad-spend exposure surface: the raw counter plus every ratio derived from it
+# (cpc/cpm/cpl/roas all divide by spend). `ctr` is clicks-only and stays.
+SENSITIVE_SPEND_KEYS = frozenset({"spend", "cpc", "cpm", "cpl", "roas"})
+
+
+def _without_spend(counters: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in counters.items() if k not in SENSITIVE_SPEND_KEYS}
+
+
+def _safe_ratios(ratios: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in ratios.items() if k not in SENSITIVE_SPEND_KEYS}
+
+
+def _redact_spend(obj: Any) -> Any:
+    """Recursively drop spend + spend-derived keys from an aggregate payload."""
+    if isinstance(obj, dict):
+        return {k: _redact_spend(v) for k, v in obj.items() if k not in SENSITIVE_SPEND_KEYS}
+    if isinstance(obj, list):
+        return [_redact_spend(v) for v in obj]
+    return obj
+
+
 def _assigned_client_ids(ctx: RequestContext, users: UserRepository) -> set[str] | None:
     """Employee scope: the set of clients they may touch, or None (= unrestricted
     — agencyAdmin/superAdmin). Empty set means 'no clients assigned'."""
@@ -192,7 +219,15 @@ def list_metrics(
     )
     if scope is not None:
         items = [m for m in items if m.client_id in scope]
-    return {"items": [_out(m) for m in items], "nextCursor": next_cursor}
+    visible = _ad_spend_visible(ctx)
+    out_items = []
+    for m in items:
+        row = _out(m)
+        if not visible:
+            row["counters"] = _without_spend(row.get("counters") or {})
+            row["ratios"] = _safe_ratios(row.get("ratios") or {})
+        out_items.append(row)
+    return {"items": out_items, "nextCursor": next_cursor}
 
 
 @router.get("/metrics/aggregate")
@@ -214,7 +249,7 @@ def metrics_aggregate(
                            "You can only view metrics for clients assigned to you.", 403)
         if not client_id:
             raise AppError("CLIENT_REQUIRED", "Pick a client to view its metrics.", 400)
-    return repo.aggregate(
+    result = repo.aggregate(
         agency_scope(ctx),
         client_id=client_id,
         platform=platform,
@@ -223,6 +258,19 @@ def metrics_aggregate(
         date_to=date_to,
         group_by=group_by,
     )
+    if not _ad_spend_visible(ctx):
+        redacted = _redact_spend(result)
+        if isinstance(redacted, dict):
+            # byPlatform is ordered by spend server-side — re-sort so the
+            # ranking itself does not leak spend to employees
+            platforms = redacted.get("byPlatform")
+            if isinstance(platforms, list):
+                redacted["byPlatform"] = sorted(
+                    platforms, key=lambda p: str(p.get("platform") or "")
+                )
+            return redacted
+        return result
+    return result
 
 
 @router.get("/metrics/connectors")
@@ -469,12 +517,18 @@ def export_metrics(
         date_to=date_to,
         limit=200,
     )
+    visible = _ad_spend_visible(ctx)
     rows = [
         {"date": m.date, "platform": m.platform, "category": m.category,
-         "clientId": m.client_id, "counters": m.counters, "ratios": m.ratios()}
+         "clientId": m.client_id,
+         "counters": m.counters if visible else _without_spend(m.counters),
+         "ratios": m.ratios() if visible else _safe_ratios(m.ratios())}
         for m in items
     ]
-    csv_text = export_csv(rows)
+    csv_text = export_csv(
+        rows,
+        exclude_fields=frozenset() if visible else SENSITIVE_SPEND_KEYS,
+    )
     return Response(
         content=csv_text,
         media_type="text/csv; charset=utf-8",
@@ -498,7 +552,11 @@ def get_metric(
     if scope is not None and record.client_id not in scope:
         raise AppError("CLIENT_NOT_ASSIGNED",
                        "You can only view metrics for clients assigned to you.", 403)
-    return _out(record)
+    row = _out(record)
+    if not _ad_spend_visible(ctx):
+        row["counters"] = _without_spend(row.get("counters") or {})
+        row["ratios"] = _safe_ratios(row.get("ratios") or {})
+    return row
 
 
 @router.delete(

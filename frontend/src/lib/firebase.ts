@@ -6,6 +6,12 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, type Auth } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
+import {
+  initializeAppCheck,
+  getToken,
+  ReCaptchaV3Provider,
+  type AppCheck
+} from "firebase/app-check";
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string,
@@ -54,6 +60,43 @@ export function getFirebaseFirestore(): Firestore {
     }
   }
   return db;
+}
+
+let appCheck: AppCheck | null = null;
+let appCheckTried = false;
+
+/**
+ * Firebase App Check (reCAPTCHA v3) — proves requests come from the real
+ * app. Initialized lazily when VITE_RECAPTCHA_V3_SITE_KEY is configured;
+ * returns null otherwise (dev/emulator). The token rides on every API call
+ * as X-Firebase-AppCheck (see api.ts) and is verified backend-side.
+ */
+export function getAppCheck(): AppCheck | null {
+  if (appCheckTried) return appCheck;
+  appCheckTried = true;
+  const siteKey = import.meta.env.VITE_RECAPTCHA_V3_SITE_KEY as string | undefined;
+  if (!siteKey) return null;
+  try {
+    appCheck = initializeAppCheck(getFirebaseApp(), {
+      provider: new ReCaptchaV3Provider(siteKey),
+      isTokenAutoRefreshEnabled: true
+    });
+  } catch {
+    appCheck = null;
+  }
+  return appCheck;
+}
+
+/** Current App Check token, or null when App Check is not configured. */
+export async function getAppCheckToken(): Promise<string | null> {
+  const ac = getAppCheck();
+  if (!ac) return null;
+  try {
+    const result = await getToken(ac);
+    return result.token || null;
+  } catch {
+    return null;
+  }
 }
 
 /** True when the Firebase web config is present (realtime available). */

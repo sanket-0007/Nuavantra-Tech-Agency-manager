@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/useAuth";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
@@ -280,6 +281,8 @@ function MobileCsvImport({ clientId, onImported }: { clientId: string; onImporte
 /* --------------------------------------------------------------------- page */
 
 export function EmployeeMetricsPage() {
+  const { me } = useAuth();
+  const canViewSpend = me?.permissions?.includes("adSpend:read") ?? false;
   const qc = useQueryClient();
   const [clientId, setClientId] = useState("");
 
@@ -354,7 +357,9 @@ export function EmployeeMetricsPage() {
                       <th className="py-1 pr-3 font-medium">Date</th>
                       <th className="py-1 pr-3 font-medium">Platform</th>
                       <th className="py-1 pr-3 font-medium">Clicks</th>
-                      <th className="py-1 pr-3 font-medium">Spend</th>
+                      {canViewSpend && (
+                        <th className="py-1 pr-3 font-medium">Spend</th>
+                      )}
                       <th className="py-1 font-medium">CTR</th>
                     </tr>
                   </thead>
@@ -370,7 +375,9 @@ export function EmployeeMetricsPage() {
                           <Badge variant="neutral">{r.platform}</Badge>
                         </td>
                         <td className="py-1.5 pr-3">{fmt(r.counters.clicks)}</td>
-                        <td className="py-1.5 pr-3">{fmt(r.counters.spend)}</td>
+                        {canViewSpend && (
+                          <td className="py-1.5 pr-3">{fmt(r.counters.spend)}</td>
+                        )}
                         <td className="py-1.5">{fmt(r.ratios.ctr)}%</td>
                       </tr>
                     ))}

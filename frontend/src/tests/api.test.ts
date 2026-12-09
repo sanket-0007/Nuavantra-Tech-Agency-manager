@@ -6,7 +6,8 @@ import { ApiError, api } from "@/lib/api";
 vi.mock("@/lib/firebase", () => ({
   API_BASE_URL: "http://api.test/api/v1",
   getFirebaseAuth: () => ({ currentUser: null }),
-  getFirebaseApp: () => ({})
+  getFirebaseApp: () => ({}),
+  getAppCheckToken: () => Promise.resolve(null)
 }));
 
 describe("api client", () => {

@@ -1,6 +1,6 @@
 /** Typed API client: attaches the Firebase ID token, parses the error envelope. */
 
-import { getFirebaseAuth } from "./firebase";
+import { getFirebaseAuth, getAppCheckToken } from "./firebase";
 import { API_BASE_URL } from "./firebase";
 
 export class ApiError extends Error {
@@ -41,6 +41,9 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
   if (!anonymous) {
     const token = await getToken(forceRefresh);
     if (token) headers["Authorization"] = `Bearer ${token}`;
+    // Firebase App Check (reCAPTCHA v3) — verified server-side when enforced
+    const appCheckToken = await getAppCheckToken();
+    if (appCheckToken) headers["X-Firebase-AppCheck"] = appCheckToken;
   }
 
   const url = path.startsWith("http") ? path : `${API_BASE_URL}${path}`;

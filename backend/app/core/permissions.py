@@ -21,6 +21,7 @@ class Permission(StrEnum):
     APPROVALS_WRITE = "approvals:write"
     METRICS_READ = "metrics:read"
     METRICS_WRITE = "metrics:write"
+    AD_SPEND_READ = "adSpend:read"
     DAILY_REPORTS_READ = "dailyReports:read"
     DAILY_REPORTS_WRITE = "dailyReports:write"
     TIME_ENTRIES_WRITE = "timeEntries:write"
@@ -38,7 +39,9 @@ AGENCY_ADMIN_PERMISSIONS: frozenset[Permission] = frozenset(
     p for p in Permission if p != Permission.PLATFORM_MANAGE
 )
 
-# Defaults for employees (per brief §5/§11). Owners may toggle these per employee.
+# Defaults for employees (per brief §5/§11). Owners may toggle these per
+# employee. Ad spend (`adSpend:read`) and client creation (`clients:write`)
+# and finance (`finance:read`) are deliberate opt-ins — not in this set.
 EMPLOYEE_DEFAULT_PERMISSIONS: frozenset[Permission] = frozenset(
     {
         Permission.AGENCY_READ,

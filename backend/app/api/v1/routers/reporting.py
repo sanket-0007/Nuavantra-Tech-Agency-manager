@@ -7,7 +7,7 @@ actor from the verified token — never from the payload.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -78,6 +78,36 @@ def _entry_out(e) -> dict:
 
 def _is_admin(ctx: RequestContext) -> bool:
     return ctx.role == "agencyAdmin"
+
+
+# Editing window for employees' own entries (brief §17.2): corrections are
+# allowed for 24h after creation; after that the row is frozen (owners can
+# still fix anything). Empty createdAt (legacy rows) stays editable.
+OWN_ENTRY_EDIT_WINDOW = timedelta(hours=24)
+
+
+def _within_edit_window(created_at: str) -> bool:
+    if not created_at:
+        return True
+    try:
+        created = datetime.fromisoformat(created_at)
+    except ValueError:
+        return True
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return datetime.now(UTC) - created <= OWN_ENTRY_EDIT_WINDOW
+
+
+def _assert_edit_window(ctx: RequestContext, created_at: str) -> None:
+    if _is_admin(ctx):
+        return
+    if not _within_edit_window(created_at):
+        raise AppError(
+            "EDIT_WINDOW_CLOSED",
+            "Employees can edit their own entries for 24 hours after creation. "
+            "Ask your owner to make corrections after that.",
+            409,
+        )
 
 
 # ------------------------------------------------------------- daily reports
@@ -195,6 +225,7 @@ def update_daily_report(
     if existing.author_uid != ctx.uid:
         # authors only — others get 404 so foreign reports don't leak
         raise AppError("REPORT_NOT_FOUND", "Daily report not found.", 404)
+    _assert_edit_window(ctx, existing.created_at)
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise AppError("NO_CHANGES", "No changes supplied.", 422)
@@ -397,6 +428,8 @@ def update_time_entry(
     existing = repo.require(scope, entry_id)
     if existing.uid != ctx.uid and not _is_admin(ctx):
         raise AppError("TIME_ENTRY_NOT_FOUND", "Time entry not found.", 404)
+    if existing.uid == ctx.uid:
+        _assert_edit_window(ctx, existing.created_at)
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise AppError("NO_CHANGES", "No changes supplied.", 422)
@@ -432,6 +465,8 @@ def delete_time_entry(
     existing = repo.require(scope, entry_id)
     if existing.uid != ctx.uid and not _is_admin(ctx):
         raise AppError("TIME_ENTRY_NOT_FOUND", "Time entry not found.", 404)
+    if existing.uid == ctx.uid:
+        _assert_edit_window(ctx, existing.created_at)
     repo.delete(scope, entry_id)
     audit.append_activity(
         scope,

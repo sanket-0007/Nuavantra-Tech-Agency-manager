@@ -28,6 +28,11 @@ class Settings(BaseSettings):
 
     allowed_origins: str = "http://localhost:5173"
 
+    # Firebase App Check enforcement (reCAPTCHA v3 on the web). Off by default
+    # so dev/emulators work without a site key; flip to true once the frontend
+    # ships VITE_RECAPTCHA_V3_SITE_KEY (steps in SECURITY.md).
+    app_check_enforced: bool = False
+
     mfa_encryption_key: str = ""
 
     rate_limit_auth_per_minute: int = 10
