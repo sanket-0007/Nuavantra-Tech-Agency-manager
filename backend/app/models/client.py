@@ -26,6 +26,7 @@ class Client:
     created_at: Any
     updated_at: Any
     live_links: list[dict[str, Any]] = field(default_factory=list)
+    retainer_monthly: float = 0.0  # finance:read surfaces only (§17.5)
     deleted_at: Any = None
     deleted_by: str | None = None
     is_deleted: bool = False
@@ -42,6 +43,7 @@ class Client:
             brand_kit=data.get("brandKit") or {},
             notes=data.get("notes", ""),
             live_links=list(data.get("liveLinks") or []),
+            retainer_monthly=float(data.get("retainerMonthly") or 0),
             created_at=data.get("createdAt"),
             updated_at=data.get("updatedAt"),
             deleted_at=data.get("deletedAt"),
@@ -59,6 +61,7 @@ class Client:
             "brandKit": self.brand_kit,
             "notes": self.notes,
             "liveLinks": self.live_links,
+            "retainerMonthly": self.retainer_monthly,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
             "deletedAt": self.deleted_at,

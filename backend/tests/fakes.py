@@ -240,6 +240,98 @@ class FakeAuditRepository:
         return rows[:limit], None
 
 
+class FakeInvoiceRepository:
+    """In-memory invoices subcollection (same API as InvoiceRepository)."""
+
+    def __init__(self) -> None:
+        self._docs: dict[str, dict[str, Any]] = {}
+
+    def _bucket(self, agency_id: str) -> dict[str, dict[str, Any]]:
+        return self._docs.setdefault(agency_id, {})
+
+    def create(self, agency_id, data, *, invoice_id=None):
+        from app.core.ids import new_doc_id
+        from app.models.finance import Invoice
+
+        invoice_id = invoice_id or new_doc_id()
+        record = Invoice(
+            id=invoice_id,
+            agency_id=agency_id,
+            client_id=str(data.get("clientId") or ""),
+            amount=float(data.get("amount") or 0),
+            issue_date=str(data.get("issueDate") or ""),
+            due_date=str(data.get("dueDate") or ""),
+            status=str(data.get("status") or "draft"),
+            notes=str(data.get("notes") or ""),
+        )
+        from app.core.errors import AppError
+
+        if record.status not in ("draft", "sent", "paid"):
+            raise AppError("INVALID_STATUS", "Unknown invoice status.", 422)
+        record.created_at = server_now().isoformat()
+        record.updated_at = record.created_at
+        if record.status == "paid":
+            record.paid_at = record.created_at
+        self._bucket(agency_id)[invoice_id] = record.to_record()
+        return record
+
+    def get(self, agency_id, invoice_id):
+        from app.models.finance import Invoice
+
+        rec = self._bucket(agency_id).get(invoice_id)
+        return Invoice.from_record(invoice_id, rec) if rec else None
+
+    def require(self, agency_id, invoice_id):
+        from app.core.errors import AppError
+
+        found = self.get(agency_id, invoice_id)
+        if found is None:
+            raise AppError("INVOICE_NOT_FOUND", "Invoice not found.", 404)
+        return found
+
+    def update(self, agency_id, invoice_id, changes):
+        from app.core.errors import AppError
+
+        invoice = self.require(agency_id, invoice_id)
+        rec = self._bucket(agency_id)[invoice_id]
+        if "status" in changes:
+            status = str(changes["status"])
+            if status not in ("draft", "sent", "paid"):
+                raise AppError("INVALID_STATUS", "Unknown invoice status.", 422)
+            rec["status"] = status
+            if status == "paid" and not invoice.paid_at:
+                rec["paidAt"] = server_now().isoformat()
+            if status != "paid":
+                rec["paidAt"] = None
+        for key in ("amount", "issueDate", "dueDate", "notes", "clientId"):
+            if key in changes:
+                rec[key] = changes[key]
+        rec["updatedAt"] = server_now().isoformat()
+        return self.require(agency_id, invoice_id)
+
+    def delete(self, agency_id, invoice_id) -> None:
+        self.require(agency_id, invoice_id)
+        self._bucket(agency_id).pop(invoice_id, None)
+
+    def list_invoices(self, agency_id, *, status=None, client_id=None,
+                      cursor=None, limit=50):
+        from datetime import UTC, datetime
+
+        from app.models.finance import Invoice
+
+        today = datetime.now(UTC).date().isoformat()
+        invoices = [
+            Invoice.from_record(iid, rec)
+            for iid, rec in self._bucket(agency_id).items()
+        ]
+        if client_id:
+            invoices = [i for i in invoices if i.client_id == client_id]
+        invoices.sort(key=lambda i: (i.due_date, i.id), reverse=True)
+        if status:
+            invoices = [i for i in invoices if i.effective_status(today) == status]
+        return invoices[:limit], None
+
+
 class FakeStatsRepository(StatsRepository):
     """In-memory `stats/current` doc — real reconcile math, no Firestore.
 

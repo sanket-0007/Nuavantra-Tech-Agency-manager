@@ -1025,3 +1025,60 @@ class TestStatsRepository:
         stats_b = repo.rebuild(other)
         assert stats_a.total_clients == 1
         assert stats_b.total_clients == 0
+
+
+class TestInvoiceRepository:
+    """Finance invoices: CRUD, derived overdue, tenant isolation (§17.5)."""
+
+    def test_crud_and_effective_status(self, db):
+        from app.repositories.finance import InvoiceRepository
+
+        repo = InvoiceRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+        past = "2020-01-01"
+        future = "2999-01-01"
+
+        created = repo.create(
+            agency,
+            {"clientId": "c1", "amount": 1200.55, "issueDate": past,
+             "dueDate": past, "status": "sent", "notes": "January"},
+        )
+        assert created.id
+        got = repo.require(agency, created.id)
+        assert got.amount == 1200.55
+        assert got.effective_status("2026-12-08") == "overdue"  # derived
+
+        # paid clears overdue
+        paid = repo.update(agency, created.id, {"status": "paid"})
+        assert paid.status == "paid"
+        assert paid.paid_at
+        assert paid.effective_status("2026-12-08") == "paid"
+
+        # invalid status rejected
+        from app.core.errors import AppError
+
+        with pytest.raises(AppError) as exc:
+            repo.update(agency, created.id, {"status": "weird"})
+        assert exc.value.code == "INVALID_STATUS"
+
+        # list + filters
+        repo.create(
+            agency,
+            {"clientId": "c2", "amount": 50, "issueDate": future,
+             "dueDate": future, "status": "draft"},
+        )
+        all_rows, _ = repo.list_invoices(agency, limit=50)
+        assert len(all_rows) == 2
+        drafts, _ = repo.list_invoices(agency, status="draft", limit=50)
+        assert len(drafts) == 1 and drafts[0].client_id == "c2"
+        by_client, _ = repo.list_invoices(agency, client_id="c1", limit=50)
+        assert [i.id for i in by_client] == [created.id]
+
+        # delete + tenant isolation
+        repo.delete(agency, created.id)
+        assert repo.get(agency, created.id) is None
+        assert repo.get(other, created.id) is None
+        assert repo.list_invoices(other, limit=50)[0] == []
+        with pytest.raises(AppError) as exc:
+            repo.require(other, created.id)
+        assert exc.value.code == "INVOICE_NOT_FOUND"

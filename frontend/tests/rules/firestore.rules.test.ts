@@ -372,3 +372,49 @@ describe("stats/current: deny-by-default, backend-only aggregates", () => {
     await assertFails(ownerB().doc(path).set({ totalTasks: 0 }));
   });
 });
+
+describe("invoices: deny-by-default, backend-only finance data", () => {
+  const path = `agencies/${AGENCY_A}/invoices/inv1`;
+  const INVOICE = {
+    clientId: "c1",
+    amount: 1500,
+    issueDate: "2026-12-01",
+    dueDate: "2026-12-31",
+    status: "sent",
+    notes: "",
+    schemaVersion: 1
+  };
+
+  async function seed() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), INVOICE);
+    });
+  }
+
+  it("employee cannot read or write invoices", async () => {
+    await seed();
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(employeeA().doc(path).set(INVOICE));
+    await assertFails(employeeA().doc(path).update({ amount: 1 }));
+    await assertFails(employeeA().doc(path).delete());
+  });
+
+  it("agency owner cannot touch invoices from the browser (finance API only)", async () => {
+    await seed();
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(ownerA().doc(path).set(INVOICE));
+    await assertFails(ownerA().doc(path).delete());
+  });
+
+  it("other agency, superAdmin and anonymous are denied", async () => {
+    await seed();
+    await assertFails(getDoc(doc(ownerB(), path)));
+    await assertFails(getDoc(doc(superAdmin(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+  });
+
+  it("a different agency cannot create invoices under agency A", async () => {
+    await assertFails(ownerB().doc(path).set(INVOICE));
+    await assertFails(anonymous().doc(path).set(INVOICE));
+  });
+});
