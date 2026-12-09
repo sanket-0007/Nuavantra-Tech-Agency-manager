@@ -51,8 +51,23 @@ class AuditRepository:
         return fetch_page(col, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)})
 
     def list_activity(
-        self, agency_id: str, *, cursor: str | None = None, limit: int = 25
+        self,
+        agency_id: str,
+        *,
+        cursor: str | None = None,
+        limit: int = 25,
+        action: str | None = None,
+        actor_uid: str | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
+        """Newest-first activity for one agency, optionally filtered.
+
+        `action`/`actorUid` are equality filters backed by composites on
+        (action, createdAt), (actorUid, createdAt) and the pair together.
+        """
         validate_doc_id(agency_id, field="agencyId")
         col = self._db.collection("agencies").document(agency_id).collection("activityLogs")
+        if action:
+            col = col.where(filter=FieldFilter("action", "==", action))
+        if actor_uid:
+            col = col.where(filter=FieldFilter("actorUid", "==", actor_uid))
         return fetch_page(col, cursor=cursor, limit=limit, builder=lambda d, i: {**d, "id": d.get("id", i)})

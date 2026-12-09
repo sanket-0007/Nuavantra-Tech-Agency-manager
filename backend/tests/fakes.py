@@ -234,10 +234,26 @@ class FakeAuditRepository:
         return page, next_cursor
 
     def list_activity(
-        self, agency_id: str, *, cursor: str | None = None, limit: int = 25
+        self,
+        agency_id: str,
+        *,
+        cursor: str | None = None,
+        limit: int = 25,
+        action: str | None = None,
+        actor_uid: str | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
         rows = list(reversed(self.activity_logs.get(agency_id, [])))
-        return rows[:limit], None
+        if action is not None:
+            rows = [e for e in rows if e.get("action") == action]
+        if actor_uid is not None:
+            rows = [e for e in rows if e.get("actorUid") == actor_uid]
+        if cursor:
+            ids = [r["id"] for r in rows]
+            if cursor in ids:
+                rows = rows[ids.index(cursor) + 1 :]
+        page = rows[:limit]
+        next_cursor = page[-1]["id"] if len(rows) > limit and page else None
+        return page, next_cursor
 
 
 class FakeMonthlyReportRepository:

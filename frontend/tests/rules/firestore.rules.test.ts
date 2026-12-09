@@ -446,3 +446,30 @@ describe("monthlyReports: deny-by-default, backend-only plan docs", () => {
     await assertFails(anonymous().doc(path).set(PLAN));
   });
 });
+
+describe("activityLogs: deny-by-default (backend-written audit trail only)", () => {
+  const path = `agencies/${AGENCY_A}/activityLogs/log1`;
+  const ENTRY = { action: "task.created", actorUid: "u1", entityType: "task", entityId: "t1" };
+
+  async function seed() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), path), ENTRY);
+    });
+  }
+
+  it("nobody can read the trail from a browser", async () => {
+    await seed();
+    await assertFails(getDoc(doc(ownerA(), path)));
+    await assertFails(getDoc(doc(employeeA(), path)));
+    await assertFails(getDoc(doc(superAdmin(), path)));
+    await assertFails(getDoc(doc(anonymous(), path)));
+  });
+
+  it("nobody can write, update or delete a log entry", async () => {
+    await seed();
+    await assertFails(ownerA().doc(path).set({ ...ENTRY, action: "forged" }));
+    await assertFails(employeeA().doc(path).update({ action: "forged" }));
+    await assertFails(ownerA().doc(path).delete());
+    await assertFails(anonymous().doc(path).set(ENTRY));
+  });
+});

@@ -1114,3 +1114,64 @@ class TestMonthlyReportRepository:
         with pytest.raises(AppError) as exc:
             repo.save_plan(agency, "c1", "bad", "x")
         assert exc.value.code == "INVALID_MONTH"
+
+
+class TestAuditRepositoryActivity:
+    """Filtered, paginated reads of the tenant activity trail (§17.6)."""
+
+    def test_filters_and_pagination(self, db):
+        from app.repositories.audit import AuditRepository
+
+        repo = AuditRepository(db)
+        agency, other = _uniq("ag"), _uniq("ag")
+
+        for i in range(3):
+            repo.append_activity(
+                agency,
+                {
+                    "action": "task.created",
+                    "actorUid": "u1" if i < 2 else "u2",
+                    "targetId": f"t{i}",
+                },
+            )
+        repo.append_activity(agency, {"action": "invoice.paid", "actorUid": "u1"})
+        # another agency must never leak into the pages
+        repo.append_activity(other, {"action": "b-only", "actorUid": "uB"})
+
+        # newest first, agency scoped
+        items, cursor = repo.list_activity(agency, limit=10)
+        assert [e["action"] for e in items] == [
+            "invoice.paid",
+            "task.created",
+            "task.created",
+            "task.created",
+        ]
+        assert cursor is None
+
+        # action filter uses the (action, createdAt) composite
+        items, _ = repo.list_activity(agency, action="task.created")
+        assert len(items) == 3
+        assert {e["action"] for e in items} == {"task.created"}
+
+        # actor filter uses the (actorUid, createdAt) composite
+        items, _ = repo.list_activity(agency, actor_uid="u2")
+        assert len(items) == 1
+        assert items[0]["targetId"] == "t2"
+
+        # both filters together (action + actorUid composite)
+        items, _ = repo.list_activity(agency, action="task.created", actor_uid="u1")
+        assert len(items) == 2
+
+        # cursor pagination: pages never overlap; cursors are optimistic
+        # (a full page always yields a cursor, even if it was the last one)
+        page1, cursor = repo.list_activity(agency, limit=2)
+        assert len(page1) == 2 and cursor
+        page2, cursor2 = repo.list_activity(agency, limit=2, cursor=cursor)
+        assert len(page2) == 2
+        assert {e["id"] for e in page1}.isdisjoint({e["id"] for e in page2})
+        page3, cursor3 = repo.list_activity(agency, limit=2, cursor=cursor2)
+        assert page3 == [] and cursor3 is None
+
+        # tenant isolation
+        other_items, _ = repo.list_activity(other, limit=10)
+        assert [e["action"] for e in other_items] == ["b-only"]

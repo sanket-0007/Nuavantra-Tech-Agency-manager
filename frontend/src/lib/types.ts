@@ -356,6 +356,20 @@ export interface OverviewTaskBrief {
   priority: string;
 }
 
+/** One append-only entry from the agency activity trail. */
+export interface ActivityLogEntry {
+  id: string;
+  agencyId: string;
+  action: string;
+  actorUid?: string;
+  actorEmail?: string;
+  entityType?: string;
+  entityId?: string;
+  createdAt: string;
+  /** Free-form detail written by the backend (diffs, ids, amounts …). */
+  [key: string]: unknown;
+}
+
 export interface AdminOverview {
   cards: OverviewCards;
   charts: {

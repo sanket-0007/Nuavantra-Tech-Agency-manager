@@ -22,6 +22,7 @@ const ApprovalsPage = lazy(() => import("@/features/admin/ApprovalsPage"));
 const MetricsPage = lazy(() => import("@/features/admin/MetricsPage"));
 const AdminReportsPage = lazy(() => import("@/features/admin/AdminReportsPage"));
 const FinancePage = lazy(() => import("@/features/admin/FinancePage"));
+const AuditLogPage = lazy(() => import("@/features/admin/AuditLogPage"));
 const EmployeeReportsPage = lazy(() => import("@/features/employee/EmployeeReportsPage"));
 const EmployeeMetricsPage = lazy(() => import("@/features/employee/EmployeeMetricsPage"));
 const EmployeeTasksPage = lazy(() => import("@/features/tasks/EmployeeTasksPage"));
@@ -125,6 +126,14 @@ export function AppRouter() {
               element={
                 <RequireRole role="agencyAdmin">
                   <FinancePage />
+                </RequireRole>
+              }
+            />
+            <Route
+              path={ROUTES.adminAudit}
+              element={
+                <RequireRole role="agencyAdmin">
+                  <AuditLogPage />
                 </RequireRole>
               }
             />

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1.routers import (
+    activity_logs,
     agencies,
     approvals,
     auth,
@@ -39,4 +40,5 @@ api_router.include_router(reporting.router)
 api_router.include_router(stats.router)
 api_router.include_router(notifications.router)
 api_router.include_router(agencies.router)
+api_router.include_router(activity_logs.router)
 api_router.include_router(platform.router)
