@@ -18,9 +18,17 @@ from app.repositories.agencies import AgencyRepository
 from app.repositories.audit import AuditRepository
 from app.repositories.invites import InviteRepository
 from app.repositories.platform import PlatformRepository
+from app.repositories.services import ServiceRepository
+from app.repositories.task_templates import TaskTemplateRepository
 from app.repositories.users import UserRepository
 
 logger = get_logger("nuavantra.auth")
+
+
+def _new_id() -> str:
+    from app.core.ids import new_doc_id
+
+    return new_doc_id()
 
 
 def hash_token(token: str) -> str:
@@ -36,6 +44,8 @@ class AuthService:
         platform: PlatformRepository,
         audit: AuditRepository,
         claims: ClaimsManager,
+        services: ServiceRepository | None = None,
+        templates: TaskTemplateRepository | None = None,
     ) -> None:
         self.users = users
         self.agencies = agencies
@@ -43,6 +53,8 @@ class AuthService:
         self.platform = platform
         self.audit = audit
         self.claims = claims
+        self.services = services
+        self.templates = templates
 
     # ---------------------------------------------------------------- register
     def register_agency(self, verified: VerifiedUser, payload: RegisterAgencyRequest) -> dict[str, Any]:
@@ -90,6 +102,7 @@ class AuthService:
 
         # Custom claims are written only here, from server-side state.
         self.claims.set_claims(verified.uid, "agencyAdmin", agency_id)
+        self._seed_workspace_defaults(agency_id, platform_settings)
         self.audit.append_platform(
             {
                 "actorUid": verified.uid,
@@ -115,6 +128,35 @@ class AuthService:
         )
         log_event(logger, 20, "agency_registered", agency_id=agency_id, uid=verified.uid, status=status)
         return {"agency": agency, "user": self.users.get_by_uid(verified.uid)}
+
+    def _seed_workspace_defaults(self, agency_id: str, settings: dict[str, Any]) -> None:
+        """Apply platform default services + task templates to a new agency.
+
+        Seeding is best-effort: a bad default must never fail registration.
+        """
+        from app.schemas.client import ServiceCreate
+        from app.schemas.task import TemplateCreate
+
+        for name in (settings.get("defaultServices") or [])[:20]:
+            if not isinstance(name, str) or not name.strip():
+                continue
+            try:
+                if self.services is None:
+                    break
+                data = ServiceCreate(name=name.strip()).model_dump()
+                self.services.create(agency_id, data, service_id=_new_id())
+            except Exception:  # pragma: no cover - defensive
+                logger.warning("default_service_seed_failed", extra={"extra_fields": {"agencyId": agency_id}})
+        for name in (settings.get("defaultTemplates") or [])[:20]:
+            if not isinstance(name, str) or not name.strip():
+                continue
+            try:
+                if self.templates is None:
+                    break
+                data = TemplateCreate(name=name.strip(), title=name.strip()).model_dump()
+                self.templates.create(agency_id, data, template_id=_new_id())
+            except Exception:  # pragma: no cover - defensive
+                logger.warning("default_template_seed_failed", extra={"extra_fields": {"agencyId": agency_id}})
 
     # ----------------------------------------------------------- accept invite
     def accept_invite(self, verified: VerifiedUser, payload: AcceptInvitePayload) -> dict[str, Any]:

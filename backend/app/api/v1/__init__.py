@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api.v1.routers import (
     activity_logs,
     agencies,
+    announcements,
     approvals,
     auth,
     client_reports,
@@ -43,4 +44,5 @@ api_router.include_router(stats.router)
 api_router.include_router(notifications.router)
 api_router.include_router(agencies.router)
 api_router.include_router(activity_logs.router)
+api_router.include_router(announcements.router)
 api_router.include_router(platform.router)

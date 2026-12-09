@@ -15,9 +15,18 @@ from app.core.deps import (
     require_platform_admin,
 )
 from app.models.platform import (
+    AnnouncementCreateRequest,
+    AnnouncementRecord,
+    AnnouncementUpdateRequest,
     PlatformAgencyActionRequest,
     PlatformAgencySummary,
+    PlatformDashboard,
+    PlatformLimitsPatchRequest,
+    PlatformNotesPatchRequest,
     PlatformSettingsPatchRequest,
+    PlatformSoftDeleteRequest,
+    PlatformUserDisableRequest,
+    PlatformUserSummary,
     UsageSnapshot,
 )
 
@@ -35,10 +44,11 @@ def list_agencies(
     ctx: RequestContext = Depends(platform_ctx),
     service=Depends(get_platform_service),
     status: str | None = Query(default=None, pattern="^(pending|active|suspended|deleted)$"),
+    q: str | None = Query(default=None, max_length=120),
     cursor: str | None = Query(default=None, max_length=512),
     limit: int = Query(default=25, ge=1, le=100),
 ):
-    return service.list_agencies(status=status, cursor=cursor, limit=limit)
+    return service.list_agencies(status=status, cursor=cursor, limit=limit, q=q)
 
 
 @router.get("/agencies/{agencyId}", response_model=PlatformAgencySummary)
@@ -126,6 +136,108 @@ def patch_settings(
 ):
     fields = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
     return service.update_settings(fields, actor_uid=ctx.uid)
+
+
+@router.get("/dashboard", response_model=PlatformDashboard)
+def dashboard(
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    """Counts + usage indicators only (privacy rule: no client content)."""
+    return service.dashboard()
+
+
+@router.patch("/agencies/{agencyId}/limits", response_model=PlatformAgencySummary)
+def update_limits(
+    agencyId: str,
+    payload: PlatformLimitsPatchRequest,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    return service.update_limits(agencyId, payload, actor_uid=ctx.uid)
+
+
+@router.patch("/agencies/{agencyId}/notes", response_model=PlatformAgencySummary)
+def update_notes(
+    agencyId: str,
+    payload: PlatformNotesPatchRequest,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    return service.update_notes(agencyId, payload, actor_uid=ctx.uid)
+
+
+@router.post("/agencies/{agencyId}/delete", response_model=PlatformAgencySummary)
+def soft_delete(
+    agencyId: str,
+    payload: PlatformSoftDeleteRequest | None = None,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    """Soft delete: status→deleted, members blocked immediately, audited."""
+    return service.soft_delete_agency(
+        agencyId, payload or PlatformSoftDeleteRequest(), actor_uid=ctx.uid
+    )
+
+
+@router.get("/users")
+def list_users(
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+    q: str | None = Query(default=None, max_length=120),
+    cursor: str | None = Query(default=None, max_length=512),
+    limit: int = Query(default=25, ge=1, le=100),
+):
+    return service.list_users(q=q, cursor=cursor, limit=limit)
+
+
+@router.post("/users/{uid}/disable", response_model=PlatformUserSummary)
+def disable_user(
+    uid: str,
+    payload: PlatformUserDisableRequest,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    return service.set_user_disabled(uid, disabled=payload.disabled, actor_uid=ctx.uid)
+
+
+@router.get("/announcements")
+def list_announcements(
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+    cursor: str | None = Query(default=None, max_length=512),
+    limit: int = Query(default=25, ge=1, le=100),
+):
+    return service.list_announcements(cursor=cursor, limit=limit, enabled_only=False)
+
+
+@router.post("/announcements", status_code=201, response_model=AnnouncementRecord)
+def create_announcement(
+    payload: AnnouncementCreateRequest,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    return service.create_announcement(payload, actor_uid=ctx.uid)
+
+
+@router.patch("/announcements/{annId}", response_model=AnnouncementRecord)
+def update_announcement(
+    annId: str,
+    payload: AnnouncementUpdateRequest,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    return service.update_announcement(annId, payload, actor_uid=ctx.uid)
+
+
+@router.delete("/announcements/{annId}", status_code=204)
+def delete_announcement(
+    annId: str,
+    ctx: RequestContext = Depends(platform_ctx),
+    service=Depends(get_platform_service),
+):
+    service.delete_announcement(annId, actor_uid=ctx.uid)
+    return None
 
 
 @router.get("/audit-logs")

@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from google.cloud.firestore_v1 import FieldFilter
+from google.cloud.firestore_v1 import FieldFilter, Increment
 
 from app.core.cache import TTLCache
 from app.core.firebase import get_firestore_client
-from app.repositories.base import SCHEMA_VERSION, server_now
+from app.core.ids import new_doc_id, validate_doc_id
+from app.repositories.base import SCHEMA_VERSION, fetch_page, server_now
 
 SETTINGS_CACHE = TTLCache[dict](ttl_seconds=60.0, max_entries=4)
 
@@ -33,6 +34,7 @@ class PlatformRepository:
                 "maintenanceBannerMessage": "",
                 "usageWarningThresholdPct": 80,
                 "defaultServices": [],
+                "defaultTemplates": [],
                 "schemaVersion": SCHEMA_VERSION,
             }
         SETTINGS_CACHE.set("global", doc)
@@ -64,3 +66,70 @@ class PlatformRepository:
             .limit(500)
         )
         return sum(1 for _ in col.stream())
+
+    def count_collection_group(self, name: str) -> int:
+        """Platform-wide count for a subcollection (clients / tasks)."""
+        if name not in ("clients", "tasks"):
+            raise ValueError(f"unsupported collection group: {name}")
+        snap = self._db.collection_group(name).count().get()
+        return int(snap[0].count) if snap else 0
+
+    def bump_usage(self, date: str, *, requests: int, reads: int, writes: int) -> None:
+        """Increment today's own counters (buffered by the usage flusher)."""
+        if requests <= 0 and reads <= 0 and writes <= 0:
+            return
+        self._db.collection("platformUsage").document(date).set(
+            {
+                "date": date,
+                "apiRequests": Increment(requests),
+                "estimatedReads": Increment(reads),
+                "estimatedWrites": Increment(writes),
+                "updatedAt": server_now(),
+            },
+            merge=True,
+        )
+
+    # ---------------------------------------------------------- announcements
+    def list_announcements(
+        self, *, cursor: str | None = None, limit: int = 25, enabled_only: bool = False
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        col = self._db.collection("platformAnnouncements")
+        if enabled_only:
+            col = col.where(filter=FieldFilter("enabled", "==", True))
+        return fetch_page(
+            col, cursor=cursor, limit=limit,
+            builder=lambda d, i: {**d, "id": d.get("id", i)},
+        )
+
+    def create_announcement(self, data: dict[str, Any]) -> dict[str, Any]:
+        ann_id = new_doc_id()
+        record = {
+            "id": ann_id,
+            "createdAt": server_now(),
+            "updatedAt": server_now(),
+            "schemaVersion": SCHEMA_VERSION,
+            **data,
+        }
+        self._db.collection("platformAnnouncements").document(ann_id).set(record)
+        return record
+
+    def update_announcement(self, ann_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        validate_doc_id(ann_id, field="announcementId")
+        ref = self._db.collection("platformAnnouncements").document(ann_id)
+        snap = ref.get()
+        if not snap.exists:
+            from app.core.errors import AppError
+
+            raise AppError("NOT_FOUND", "Announcement not found.", 404)
+        payload = {**fields, "updatedAt": server_now()}
+        ref.update(payload)
+        return {**(snap.to_dict() or {}), **payload, "id": ann_id}
+
+    def delete_announcement(self, ann_id: str) -> None:
+        validate_doc_id(ann_id, field="announcementId")
+        ref = self._db.collection("platformAnnouncements").document(ann_id)
+        if not ref.get().exists:
+            from app.core.errors import AppError
+
+            raise AppError("NOT_FOUND", "Announcement not found.", 404)
+        ref.delete()

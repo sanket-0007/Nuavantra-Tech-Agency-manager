@@ -64,6 +64,18 @@ def set_claims_manager(manager: ClaimsManager | None) -> None:
 # ---- repository providers (Firestore-backed; overridden in tests) ---------------
 
 
+def get_default_service_repository():
+    from app.api.v1.routers.clients import get_service_repository
+
+    return get_service_repository()
+
+
+def get_default_template_repository():
+    from app.api.v1.routers.tasks import get_template_repository
+
+    return get_template_repository()
+
+
 def get_user_repository():
     from app.repositories.users import UserRepository
 
@@ -110,10 +122,15 @@ def get_auth_service(
     invites=Depends(get_invite_repository),
     platform=Depends(get_platform_repository),
     audit=Depends(get_audit_repository),
+    services=Depends(get_default_service_repository),
+    templates=Depends(get_default_template_repository),
 ):
     from app.services.auth_service import AuthService
 
-    return AuthService(users, agencies, invites, platform, audit, get_claims_manager())
+    return AuthService(
+        users, agencies, invites, platform, audit, get_claims_manager(),
+        services=services, templates=templates,
+    )
 
 
 def get_invite_service(

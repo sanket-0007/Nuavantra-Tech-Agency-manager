@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.api.v1 import api_router
+from app.core import usage
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, install_error_handlers
 from app.core.logging import configure_logging, get_logger, request_id_var
@@ -60,6 +61,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         finally:
             request_id_var.reset(token)
 
+        if request.url.path.startswith("/api/"):
+            usage.record_request()  # own counters for the platform dashboard
+
         duration_ms = round((time.perf_counter() - started) * 1000, 1)
         logger.info(
             "request",
@@ -101,7 +105,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "startup",
             extra={"extra_fields": {"env": settings.app_env, "version": settings.app_version}},
         )
+        if settings.app_env != "test":
+            from app.repositories.platform import PlatformRepository
+
+            await usage.start_flusher(PlatformRepository)
         yield
+        if settings.app_env != "test":
+            # best-effort final flush so shutdown doesn't lose the last minute
+            try:
+                from app.repositories.platform import PlatformRepository
+
+                await usage.flush_once(PlatformRepository())
+            except Exception:  # pragma: no cover - offline/dev
+                pass
+            await usage.stop_flusher()
         logger.info("shutdown", extra={"extra_fields": {}})
 
     app = FastAPI(

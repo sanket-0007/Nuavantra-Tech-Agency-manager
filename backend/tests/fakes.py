@@ -70,6 +70,32 @@ class FakeUserRepository:
     def count_by_agency(self, agency_id: str) -> int:
         return sum(1 for d in self.store.values() if d.get("agencyId") == agency_id)
 
+    def list_platform(
+        self, *, cursor: str | None = None, limit: int = 50
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        import base64
+
+        pairs = list(_sorted_by_created(self.store))
+        if cursor:
+            raw = base64.urlsafe_b64decode(cursor.encode()).decode()
+            start = 0
+            for idx, (uid, _) in enumerate(pairs):
+                if uid == raw:
+                    start = idx + 1
+                    break
+            pairs = pairs[start:]
+        page = pairs[:limit]
+        next_cursor = (
+            base64.urlsafe_b64encode(page[-1][0].encode()).decode() if len(pairs) > limit and page else None
+        )
+        return [d for _, d in page], next_cursor
+
+    def count_all(self) -> int:
+        return len(self.store)
+
+    def count_disabled(self) -> int:
+        return sum(1 for d in self.store.values() if d.get("disabled"))
+
     def set_notification_prefs(self, uid: str, prefs: dict[str, Any]) -> None:
         doc = self.store.setdefault(uid, {"id": uid})
         doc["notificationPrefs"] = dict(prefs)
@@ -441,10 +467,14 @@ class FakePlatformRepository:
             "maintenanceBannerMessage": "",
             "usageWarningThresholdPct": 80,
             "defaultServices": [],
+            "defaultTemplates": [],
             "schemaVersion": SCHEMA_VERSION,
         }
         self.usage: dict[str, dict[str, Any]] = {}
         self.client_counts: dict[str, int] = {}
+        self.group_counts: dict[str, int] = {}
+        self.announcements: list[dict[str, Any]] = []
+        self.usage_bumps: list[dict[str, Any]] = []
 
     def get_settings(self) -> dict[str, Any]:
         return dict(self.settings)
@@ -458,6 +488,61 @@ class FakePlatformRepository:
 
     def count_clients(self, agency_id: str) -> int:
         return self.client_counts.get(agency_id, 0)
+
+    def count_collection_group(self, name: str) -> int:
+        return int(self.group_counts.get(name, 0))
+
+    def bump_usage(self, date: str, *, requests: int, reads: int, writes: int) -> None:
+        if requests <= 0 and reads <= 0 and writes <= 0:
+            return
+        self.usage_bumps.append(
+            {"date": date, "requests": requests, "reads": reads, "writes": writes}
+        )
+        doc = self.usage.setdefault(date, {"date": date})
+        doc["apiRequests"] = int(doc.get("apiRequests", 0)) + requests
+        doc["estimatedReads"] = int(doc.get("estimatedReads", 0)) + reads
+        doc["estimatedWrites"] = int(doc.get("estimatedWrites", 0)) + writes
+
+    # -------------------------------------------------- announcements (in-memory)
+    def list_announcements(
+        self, *, cursor: str | None = None, limit: int = 25, enabled_only: bool = False
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        rows = list(reversed(self.announcements))
+        if enabled_only:
+            rows = [r for r in rows if r.get("enabled")]
+        if cursor:
+            ids = [r["id"] for r in rows]
+            if cursor in ids:
+                rows = rows[ids.index(cursor) + 1 :]
+        page = rows[:limit]
+        next_cursor = page[-1]["id"] if len(rows) > limit and page else None
+        return page, next_cursor
+
+    def create_announcement(self, data: dict[str, Any]) -> dict[str, Any]:
+        from app.core.ids import new_doc_id
+
+        ann_id = new_doc_id()
+        now = server_now()
+        record = {"id": ann_id, "createdAt": now, "updatedAt": now, **data}
+        self.announcements.append(record)
+        return dict(record)
+
+    def update_announcement(self, ann_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        from app.core.errors import AppError
+
+        for rec in self.announcements:
+            if rec["id"] == ann_id:
+                rec.update(fields, updatedAt=server_now())
+                return dict(rec)
+        raise AppError("NOT_FOUND", "Announcement not found.", 404)
+
+    def delete_announcement(self, ann_id: str) -> None:
+        from app.core.errors import AppError
+
+        before = len(self.announcements)
+        self.announcements = [r for r in self.announcements if r["id"] != ann_id]
+        if len(self.announcements) == before:
+            raise AppError("NOT_FOUND", "Announcement not found.", 404)
 
 
 class FakeTokenVerifier:
@@ -571,7 +656,7 @@ class FakeClaimsManager:
 def make_user_doc(
     uid: str,
     *,
-    agency_id: str | None,
+    agency_id: str | None = None,
     role: str,
     email: str | None = None,
     status: str = "active",
@@ -598,7 +683,12 @@ def make_user_doc(
 
 
 def make_agency_doc(
-    agency_id: str, *, status: str = "active", name: str = "Acme Agency", owner_id: str = "owner"
+    agency_id: str,
+    *,
+    status: str = "active",
+    name: str = "Acme Agency",
+    owner_id: str = "owner",
+    **extra: Any,
 ) -> dict[str, Any]:
     now = datetime.now(UTC)
     return {
@@ -612,6 +702,7 @@ def make_agency_doc(
         "updatedAt": now,
         "schemaVersion": SCHEMA_VERSION,
         "isDeleted": False,
+        **extra,
     }
 
 

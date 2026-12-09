@@ -52,6 +52,27 @@ class UserRepository:
         )
         return items, next_cursor
 
+    def list_platform(
+        self, *, cursor: str | None = None, limit: int = 50
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """All users (platform panel, basic directory only)."""
+        return fetch_page(
+            self._col(), cursor=cursor, limit=limit,
+            builder=lambda d, i: {**d, "id": d.get("uid", i)},
+        )
+
+    def count_all(self) -> int:
+        return sum(1 for _ in self._col().limit(5000).stream())
+
+    def count_disabled(self) -> int:
+        return sum(
+            1
+            for _ in self._col()
+            .where(filter=FieldFilter("disabled", "==", True))
+            .limit(5000)
+            .stream()
+        )
+
     def count_by_agency(self, agency_id: str) -> int:
         validate_doc_id(agency_id, field="agencyId")
         # Small agencies: bounded count via streamed query (free-plan aware: capped scan).

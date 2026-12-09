@@ -188,6 +188,10 @@ def env() -> TestEnv:
     app.dependency_overrides[get_board_repository] = lambda: board
     app.dependency_overrides[get_client_repository] = lambda: clients
     app.dependency_overrides[get_service_repository] = lambda: services
+    from app.core.deps import get_default_service_repository, get_default_template_repository
+
+    app.dependency_overrides[get_default_service_repository] = lambda: services
+    app.dependency_overrides[get_default_template_repository] = lambda: templates
     app.dependency_overrides[get_user_repository] = lambda: users
     app.dependency_overrides[get_agency_repository] = lambda: agencies
     app.dependency_overrides[get_invite_repository] = lambda: invites
