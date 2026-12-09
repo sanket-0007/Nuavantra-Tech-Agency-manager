@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   BarChart3,
   FileText,
+  Wallet,
   Settings
 } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
@@ -27,6 +28,7 @@ const SECTIONS: NavSection[] = [
   { to: ROUTES.adminEmployees, label: "Team", icon: UsersRound },
   { to: ROUTES.adminApprovals, label: "Approvals", icon: ClipboardCheck },
   { to: ROUTES.adminMetrics, label: "Metrics", icon: BarChart3 },
+  { to: ROUTES.adminFinance, label: "Finance", icon: Wallet },
   { to: ROUTES.adminReports, label: "Reports", icon: FileText }
 ] as const;
 
