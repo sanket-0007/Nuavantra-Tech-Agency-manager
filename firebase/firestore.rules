@@ -1,0 +1,47 @@
+rules_version = '2';
+
+// Nuavantra Tech — Cloud Firestore Security Rules
+// Deny by default. The browser NEVER writes Firestore; all writes go through
+// FastAPI (Admin SDK). The ONLY direct client reads allowed are the two
+// read-only realtime listener paths documented in the brief (§6):
+//   1) presence  — agency owner watches the live team board
+//   2) notifications — each user watches their own inbox
+// Everything else is denied for anonymous, employee, agencyAdmin, and superAdmin
+// browser clients alike (superAdmin reads go through the backend too).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function tokenAgencyId() {
+      return request.auth.token.agencyId;
+    }
+
+    function tokenRole() {
+      return request.auth.token.role;
+    }
+
+    // ---- 1) Live team board: presence docs readable by the owning agency's admin ----
+    match /agencies/{agencyId}/presence/{uid} {
+      allow read: if signedIn()
+        && tokenAgencyId() == agencyId
+        && tokenRole() == 'agencyAdmin';
+      allow write: if false; // presence writes go through the backend API
+    }
+
+    // ---- 2) Notifications: a user reads ONLY their own notifications ----
+    match /agencies/{agencyId}/notifications/{notificationId} {
+      allow read: if signedIn()
+        && tokenAgencyId() == agencyId
+        && resource.data.recipientId == request.auth.uid;
+      allow write: if false; // notifications are written by the backend API
+    }
+
+    // ---- Everything else: denied, explicitly and loudly ----
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

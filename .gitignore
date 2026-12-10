@@ -1,0 +1,42 @@
+# --- playwright e2e artifacts ---
+frontend/e2e-report/
+frontend/test-results/
+
+# --- secrets / env ---
+.env
+.env.*
+!.env.example
+!**/.env.example
+*.env.local
+backend/serviceAccount*.json
+**/serviceAccount*.json
+firebase-adminsdk*.json
+
+# --- python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# --- node ---
+node_modules/
+frontend/dist/
+frontend/dev-dist/
+*.local
+
+# --- editors / os ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# --- logs / scratch ---
+*.log
+logs/
+.tmp/
+scratch/
